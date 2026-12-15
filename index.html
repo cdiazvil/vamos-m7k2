@@ -44,6 +44,11 @@ tailwind.config = {
   body { background-color: #FDF8F0; color: #3A322A; }
   ::selection { background: #E3F3F1; color: #218074; }
 
+  /* Spanish-grammar sections don't apply when learning English */
+  body.learn-english [data-nav="verbs"],
+  body.learn-english [data-nav="irregulars"],
+  body.learn-english [data-nav="guide"] { display: none !important; }
+
   /* ---------- Flashcard 3D flip ---------- */
   .flip-outer { perspective: 1200px; }
   .flip-inner {
@@ -165,7 +170,8 @@ tailwind.config = {
     <span class="font-heading font-bold text-lg text-ink whitespace-nowrap">¡Vamos!</span>
   </div>
   <div id="breadcrumb" class="hidden md:block mx-auto text-sm text-ink-muted font-semibold"></div>
-  <div class="ml-auto flex items-center gap-4">
+  <div class="ml-auto flex items-center gap-3 sm:gap-4">
+    <button type="button" id="dir-toggle" data-toggle-direction data-no-i18n class="text-xs font-bold rounded-full border border-teal-brand/40 bg-teal-brand/10 text-teal-brand px-2.5 py-1 hover:bg-teal-brand/20 active:scale-95 transition-colors whitespace-nowrap"></button>
     <div class="flex items-center gap-1 text-amber-brand font-bold text-sm" title="Racha de días">
       <span id="streak-flame">🔥</span><span id="streak-count">0</span>
     </div>
@@ -290,6 +296,7 @@ const CONVERSATIONS = [
     titleEn: 'At the café',
     level: 'Unidad 0–7',
     description: 'Order a drink and make small talk with the barista.',
+    descriptionEs: 'Pide una bebida y charla un poco con el camarero.',
     start: 'start',
     nodes: {
       start: {
@@ -338,6 +345,7 @@ const CONVERSATIONS = [
     titleEn: 'Meeting someone new',
     level: 'Unidad 1',
     description: 'Introduce yourself and get to know a new acquaintance.',
+    descriptionEs: 'Preséntate y conoce a una persona nueva.',
     start: 'start',
     nodes: {
       start: {
@@ -379,6 +387,7 @@ const CONVERSATIONS = [
     titleEn: 'Asking for directions',
     level: 'Unidad 8',
     description: 'Ask a stranger for directions around the neighbourhood.',
+    descriptionEs: 'Pregunta a un desconocido cómo llegar por el barrio.',
     start: 'start',
     nodes: {
       start: {
@@ -419,6 +428,7 @@ const CONVERSATIONS = [
     titleEn: 'Shopping at the market',
     level: 'Unidad 4',
     description: 'Practice buying fruit and vegetables from a market vendor.',
+    descriptionEs: 'Practica cómo comprar fruta y verdura a un vendedor del mercado.',
     start: 'start',
     nodes: {
       start: {
@@ -459,6 +469,7 @@ const CONVERSATIONS = [
     titleEn: 'Weekend plans',
     level: 'Unidad 6–9',
     description: 'Make weekend plans with a friend and decide on a time.',
+    descriptionEs: 'Haz planes con un amigo para el fin de semana y decidid la hora.',
     start: 'start',
     nodes: {
       start: {
@@ -540,6 +551,22 @@ function qsa(sel, root) { return Array.from((root || document).querySelectorAll(
    --------------------------------------------------------------------- */
 const STORAGE_KEY = 'vamos_progress';
 
+// ---- Learning direction ----
+// 'en-es' = English speaker learning Spanish (the original course).
+// 'es-en' = Spanish speaker learning English: the same content flipped, so the target language
+// is English and Spanish becomes the helper language. Progress is stored separately per direction.
+const DIR_STORAGE = 'vamos_direction';
+function readDirection() {
+  try { return localStorage.getItem(DIR_STORAGE) === 'es-en' ? 'es-en' : 'en-es'; } catch (e) { return 'en-es'; }
+}
+let LEARN = readDirection();
+function learningEnglish() { return LEARN === 'es-en'; }
+function tgt(o) { return learningEnglish() ? o.en : o.es; }   // text in the language being learned
+function sup(o) { return learningEnglish() ? o.es : o.en; }   // text in the learner's own language
+function speechLang() { return learningEnglish() ? 'en-US' : 'es-ES'; }
+function storageKey() { return learningEnglish() ? 'vamos_progress_en' : 'vamos_progress'; }
+function aiLang() { return learningEnglish() ? { target: 'English', native: 'Spanish' } : { target: 'Spanish', native: 'English' }; }
+
 function defaultProgress() {
   return {
     knownWords: [],
@@ -553,7 +580,7 @@ function defaultProgress() {
 
 function loadProgress() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey());
     if (!raw) return defaultProgress();
     const parsed = JSON.parse(raw);
     const base = defaultProgress();
@@ -574,7 +601,7 @@ let PROGRESS = loadProgress();
 
 function saveProgress() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(PROGRESS));
+    localStorage.setItem(storageKey(), JSON.stringify(PROGRESS));
   } catch (e) {
     console.warn('Progress save failed.', e);
   }
@@ -649,7 +676,7 @@ function recordPracticeAnswer(unitId, qIndex, correct) {
 
 function getUnitStats(unitId) {
   const unit = getUnitById(unitId);
-  const total = unit ? unit.practice.length : 0;
+  const total = unit ? getPractice(unit).length : 0;
   const up = PROGRESS.unitProgress[unitId];
   let correct = 0;
   if (up && up.practiceAnswers) {
@@ -714,9 +741,50 @@ function getUnitById(unitId) {
   return CURRICULUM.units.find(u => u.id === unitId);
 }
 
+// The written practice in the course is about Spanish grammar, so when learning English the
+// practice is built from each unit's vocabulary instead: "how do you say X in English?".
+// Deterministic (no randomness) so saved answers keep lining up with the same questions.
+const _practiceCache = {};
+function getPractice(unit) {
+  if (!learningEnglish()) return unit.practice;
+  if (_practiceCache[unit.id]) return _practiceCache[unit.id];
+  const vocab = unit.vocabulary.filter(w => w.es && w.en);
+  const n = Math.min(8, vocab.length);
+  const qs = [];
+  for (let i = 0; i < n; i++) {
+    const w = vocab[i];
+    const distractors = [];
+    for (let k = 1; distractors.length < 3 && k <= vocab.length; k++) {
+      const cand = vocab[(i + k * 5) % vocab.length];
+      if (cand.en !== w.en && !distractors.includes(cand.en)) distractors.push(cand.en);
+    }
+    const options = distractors.slice();
+    options.splice(i % (distractors.length + 1), 0, w.en);
+    qs.push({ type: 'multiple-choice', question: `¿Cómo se dice «${w.es}» en inglés?`, options, answer: w.en });
+  }
+  _practiceCache[unit.id] = qs;
+  return qs;
+}
+
+const UNIT_GOAL_ES = {
+  'unit-0': 'Aprende a saludar, presentarte, usar frases de clase, el alfabeto y los números del 1 al 10.',
+  'unit-1': 'Conoce a tus compañeros: intercambia datos personales como nombre, nacionalidad, profesión y edad.',
+  'unit-2': 'Habla de tu relación con el idioma y la cultura, y expresa tus intenciones y motivaciones.',
+  'unit-3': 'Describe lugares, expresa existencia y ubicación, y habla del clima, el tiempo y la geografía.',
+  'unit-4': 'Ve de compras: identifica objetos, pregunta precios, expresa necesidades y habla de preferencias.',
+  'unit-5': 'Presenta y describe a una persona: su familia, aspecto, personalidad, gustos y disgustos.',
+  'unit-6': 'Habla de tus hábitos diarios, expresa frecuencia y pregunta y di la hora.',
+  'unit-7': 'Desenvuélvete en bares y restaurantes, pide y da información sobre comida y habla de tus hábitos al comer.',
+  'unit-8': 'Descubre barrios y ciudades, pide y da indicaciones y expresa qué es lo que más te gusta de un lugar.',
+  'unit-9': 'Habla de experiencias pasadas, habilidades y capacidades, y de los puntos fuertes y débiles de las personas.',
+};
+function unitGoal(u) { return learningEnglish() ? (UNIT_GOAL_ES[u.id] || u.goal) : u.goal; }
+function unitMain(u) { return tgt({ es: u.titleEs, en: u.titleEn }); }
+function unitSub(u) { return sup({ es: u.titleEs, en: u.titleEn }); }
+
 function getQuestionByUnitAndIndex(unitId, qIndex) {
   const unit = getUnitById(unitId);
-  return unit ? unit.practice[qIndex] : null;
+  return unit ? getPractice(unit)[qIndex] : null;
 }
 
 /* ---------------------------------------------------------------------
@@ -758,16 +826,16 @@ function flashCardHTML(word, ctx, idx, opts) {
   const known = isKnownWord(word.es);
   const size = opts.compact ? 'h-24' : 'h-28';
   return `
-  <div class="flip-outer ${size}" data-flip-card data-ctx="${esc(ctx)}" data-idx="${idx}">
+  <div class="flip-outer ${size}" data-flip-card data-no-i18n data-ctx="${esc(ctx)}" data-idx="${idx}">
     <div class="flip-inner">
       <div class="flip-face flip-front bg-card rounded-xl border border-border shadow-sm h-full flex items-center justify-center p-3 relative hover:shadow-md transition-shadow">
         <button type="button" class="absolute top-1.5 right-1.5 text-lg leading-none z-10 ${known ? 'text-amber-brand' : 'text-border'} hover:scale-110 transition-transform" data-star data-es="${esc(word.es)}" title="Marcar como conocida">${known ? '★' : '☆'}</button>
-        <span class="font-es italic font-bold text-teal-brand text-center text-base leading-snug px-2">${esc(word.es)}</span>
+        <span class="font-es italic font-bold text-teal-brand text-center text-base leading-snug px-2">${esc(tgt(word))}</span>
       </div>
       <div class="flip-face flip-back bg-teal-brand/10 rounded-xl border border-teal-brand/30 h-full flex flex-col items-center justify-center p-3 text-center gap-1 overflow-hidden">
-        <span class="font-body font-extrabold text-ink text-sm">${esc(word.en)}</span>
-        ${word.example ? `<span class="font-es italic text-teal-brand text-xs leading-tight px-1">${esc(word.example)}</span>` : ''}
-        ${word.exampleEn ? `<span class="text-[11px] text-ink-muted leading-tight px-1">${esc(word.exampleEn)}</span>` : ''}
+        <span class="font-body font-extrabold text-ink text-sm">${esc(sup(word))}</span>
+        ${tgt({ es: word.example, en: word.exampleEn }) ? `<span class="font-es italic text-teal-brand text-xs leading-tight px-1">${esc(tgt({ es: word.example, en: word.exampleEn }))}</span>` : ''}
+        ${sup({ es: word.example, en: word.exampleEn }) ? `<span class="text-[11px] text-ink-muted leading-tight px-1">${esc(sup({ es: word.example, en: word.exampleEn }))}</span>` : ''}
       </div>
     </div>
   </div>`;
@@ -790,9 +858,9 @@ function unitCardHTML(unit) {
       <div class="w-12 h-12 rounded-full bg-teal-brand/10 flex items-center justify-center text-2xl">${unit.icon}</div>
       <span class="text-xs text-ink-muted font-bold">Unidad ${unit.number}</span>
     </div>
-    <h3 class="font-heading font-semibold text-lg text-ink leading-snug">${esc(unit.titleEs)}</h3>
-    <p class="text-sm text-ink-muted italic mb-2">${esc(unit.titleEn)}</p>
-    <p class="text-sm text-ink-muted line-clamp-2 mb-4 flex-1">${esc(unit.goal)}</p>
+    <h3 class="font-heading font-semibold text-lg text-ink leading-snug">${esc(unitMain(unit))}</h3>
+    <p class="text-sm text-ink-muted italic mb-2">${esc(unitSub(unit))}</p>
+    <p class="text-sm text-ink-muted line-clamp-2 mb-4 flex-1">${esc(unitGoal(unit))}</p>
     <div class="w-full h-2 rounded-full bg-border/60 overflow-hidden mb-3">
       <div class="h-full bg-teal-brand transition-all duration-500" style="width:${stats.percent}%" data-unit-progress-bar="${esc(unit.id)}"></div>
     </div>
@@ -919,8 +987,8 @@ function renderDialogue(unitId, dialogue) {
     <div class="flex flex-col max-w-[88%] sm:max-w-[72%] ${alignWrap} mb-3">
       <span class="text-xs text-ink-muted font-bold uppercase mb-1 px-1">${esc(line.speaker)}</span>
       <button type="button" class="text-left rounded-2xl px-4 py-2.5 ${st.bubble} shadow-sm cursor-pointer w-full" data-chat-toggle data-unit="${esc(unitId)}" data-line="${i}">
-        <span class="font-es text-teal-brand block">${esc(line.es)}</span>
-        <div class="chat-translation text-sm text-ink-muted" data-chat-translation>${esc(line.en)}</div>
+        <span class="font-es text-teal-brand block" data-no-i18n>${esc(tgt(line))}</span>
+        <div class="chat-translation text-sm text-ink-muted" data-chat-translation data-no-i18n>${esc(sup(line))}</div>
       </button>
     </div>`;
   }).join('');
@@ -961,7 +1029,7 @@ function practiceQuestionHTML(unitId, q, idx) {
 }
 
 function renderUnitPractice(unit) {
-  return `<div class="flex flex-col gap-3" data-practice-list="${esc(unit.id)}">${unit.practice.map((q, i) => practiceQuestionHTML(unit.id, q, i)).join('')}</div>`;
+  return `<div class="flex flex-col gap-3" data-practice-list="${esc(unit.id)}">${getPractice(unit).map((q, i) => practiceQuestionHTML(unit.id, q, i)).join('')}</div>`;
 }
 
 /* ---------------------------------------------------------------------
@@ -1028,15 +1096,15 @@ function renderWordOfDay() {
   <div class="bg-amber-brand/10 border border-amber-brand/30 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center gap-4">
     <div class="flex-1">
       <p class="font-script text-2xl text-amber-brand-dark leading-none mb-1">Palabra del día ✨</p>
-      <div class="flip-outer h-20 max-w-xs" data-flip-card data-ctx="wod" data-idx="0">
+      <div class="flip-outer h-20 max-w-xs" data-flip-card data-no-i18n data-ctx="wod" data-idx="0">
         <div class="flip-inner">
           <div class="flip-face flip-front flex items-center gap-2 px-1">
-            <span class="font-es italic font-bold text-teal-brand text-2xl">${esc(word.es)}</span>
-            <button type="button" class="text-lg text-amber-brand-dark hover:scale-110 transition-transform" data-speak="${esc(word.es)}" title="Escuchar">🔊</button>
+            <span class="font-es italic font-bold text-teal-brand text-2xl">${esc(tgt(word))}</span>
+            <button type="button" class="text-lg text-amber-brand-dark hover:scale-110 transition-transform" data-speak="${esc(tgt(word))}" title="Escuchar">🔊</button>
             <button type="button" class="ml-auto text-lg ${known ? 'text-amber-brand' : 'text-border'}" data-star data-es="${esc(word.es)}" title="Marcar como conocida">${known ? '★' : '☆'}</button>
           </div>
           <div class="flip-face flip-back flex items-center px-1">
-            <span class="font-body font-extrabold text-ink text-lg">${esc(word.en)}</span>
+            <span class="font-body font-extrabold text-ink text-lg">${esc(sup(word))}</span>
           </div>
         </div>
       </div>
@@ -1154,9 +1222,9 @@ function renderUnitDetail(unitId, openSection) {
         <div class="flex items-start gap-4">
           <div class="w-14 h-14 rounded-full bg-card flex items-center justify-center text-3xl shrink-0">${unit.icon}</div>
           <div>
-            <h1 class="text-2xl md:text-3xl font-bold font-heading text-ink">${esc(unit.titleEs)}</h1>
-            <p class="text-ink-muted italic">${esc(unit.titleEn)}</p>
-            <p class="text-sm text-ink mt-2 max-w-xl">${esc(unit.goal)}</p>
+            <h1 class="text-2xl md:text-3xl font-bold font-heading text-ink">${esc(unitMain(unit))}</h1>
+            <p class="text-ink-muted italic">${esc(unitSub(unit))}</p>
+            <p class="text-sm text-ink mt-2 max-w-xl">${esc(unitGoal(unit))}</p>
           </div>
         </div>
         <div class="flex flex-col items-start md:items-end gap-2 shrink-0">
@@ -1177,7 +1245,7 @@ function renderUnitDetail(unitId, openSection) {
       </div>
     `, openSection === 'vocabulary')}
 
-    ${accordionShell(`${unitId}-grammar`, 'Grammar', '📐', renderUnitGrammar(unit), openSection === 'grammar')}
+    ${learningEnglish() ? '' : accordionShell(`${unitId}-grammar`, 'Grammar', '📐', renderUnitGrammar(unit), openSection === 'grammar')}
 
     ${accordionShell(`${unitId}-dialogue`, 'Dialogue', '💬', renderDialogue(unitId, unit.dialogue), openSection === 'dialogue')}
 
@@ -1317,7 +1385,7 @@ function renderHubQuiz(fresh) {
       <span class="text-sm font-bold text-teal-brand" data-hub-quiz-score>${hubState.quizScore}/${hubState.quizTotal}</span>
     </div>
     <p class="text-center ${promptClass} mb-6">${esc(prompt)}</p>
-    <div class="flex flex-col gap-2" data-hub-quiz-options>
+    <div class="flex flex-col gap-2" data-hub-quiz-options data-no-i18n>
       ${options.map(opt => `<button type="button" class="hub-quiz-option w-full text-left rounded-lg border border-border px-4 py-2 hover:bg-cream transition-colors active:scale-95" data-value="${esc(opt)}" data-correct="${esc(correctAnswer)}">${esc(opt)}</button>`).join('')}
     </div>
     <div class="mt-4 flex items-center justify-between">
@@ -1617,7 +1685,7 @@ const TONE_META = {
   tip: { badge: '💡 Works — small tip', class: 'text-amber-brand-dark bg-amber-brand/10 border-amber-brand/30' },
 };
 
-const CONVO_DONT_KNOW_TRIGGERS = ['no se', 'no lo se', 'not sure', 'no idea', 'ni idea', 'ayuda', 'help', 'no se que decir', 'no se decir', 'sin idea', 'no tengo idea'];
+const CONVO_DONT_KNOW_TRIGGERS = ['no se', 'no lo se', 'not sure', 'no idea', 'ni idea', 'ayuda', 'help', 'no se que decir', 'no se decir', 'sin idea', 'no tengo idea', "i don't know", 'i dont know', "don't know", 'dont know', 'idk', 'no se que decir en ingles'];
 const CONVO_MATCH_THRESHOLD = 0.55;
 
 function getConversation(id) {
@@ -1673,7 +1741,7 @@ function matchConversationAnswer(rawInput, options) {
   let bestIndex = null;
   let bestScore = 0;
   options.forEach((opt, idx) => {
-    const variants = [opt.es, ...(opt.alt || [])].map(normalizeForCompare);
+    const variants = [tgt(opt), ...(learningEnglish() ? [] : (opt.alt || []))].map(normalizeForCompare);
     const score = Math.max(...variants.map(v => answerSimilarity(norm, v)));
     if (score > bestScore) { bestScore = score; bestIndex = idx; }
   });
@@ -1715,9 +1783,9 @@ function conversationCardHTML(c) {
       <div class="w-12 h-12 rounded-full bg-teal-brand/10 flex items-center justify-center text-2xl">${c.icon}</div>
       <span class="text-xs text-ink-muted font-bold">${esc(c.level)}</span>
     </div>
-    <h3 class="font-heading font-semibold text-lg text-ink leading-snug">${esc(c.titleEs)}</h3>
-    <p class="text-sm text-ink-muted italic mb-2">${esc(c.titleEn)}</p>
-    <p class="text-sm text-ink-muted line-clamp-2 mb-4 flex-1">${esc(c.description)}</p>
+    <h3 class="font-heading font-semibold text-lg text-ink leading-snug">${esc(tgt({ es: c.titleEs, en: c.titleEn }))}</h3>
+    <p class="text-sm text-ink-muted italic mb-2">${esc(sup({ es: c.titleEs, en: c.titleEn }))}</p>
+    <p class="text-sm text-ink-muted line-clamp-2 mb-4 flex-1">${esc(learningEnglish() ? (c.descriptionEs || c.description) : c.description)}</p>
     <div class="flex items-center justify-end">${cta}</div>
   </div>`;
 }
@@ -1768,7 +1836,7 @@ function startVoiceInput() {
 
   const myToken = ++voiceSessionToken;
   const recognition = new Ctor();
-  recognition.lang = 'es-ES';
+  recognition.lang = speechLang();
   recognition.interimResults = true;
   recognition.maxAlternatives = 1;
   // continuous:true stops the browser from auto-cutting the mic on a short pause —
@@ -1844,26 +1912,26 @@ function startConversation(convoId) {
   if (!convo) return;
   convoState.activeId = convoId;
   convoState.nodeId = convo.start;
-  convoState.transcript = [{ type: 'npc', ...convo.nodes[convo.start].npc }];
+  convoState.transcript = [{ type: 'npc', es: tgt(convo.nodes[convo.start].npc), en: sup(convo.nodes[convo.start].npc) }];
   convoState.showOptions = false;
   convoState.pendingFeedback = null;
   convoState.thinking = false;
   convoState.draftText = '';
   convoState.freeform = false;
   recordActivity();
-  speakNpcLineIfVoiceMode(convo.nodes[convo.start].npc.es);
+  speakNpcLineIfVoiceMode(tgt(convo.nodes[convo.start].npc));
 }
 
 function advanceConversationWithOption(opt, playerEs, extra) {
   const convo = getConversation(convoState.activeId);
-  convoState.transcript.push(Object.assign({ type: 'player', es: playerEs, en: opt.en, tone: opt.tone, feedback: opt.feedback }, extra || {}));
+  convoState.transcript.push(Object.assign({ type: 'player', es: playerEs, en: sup(opt), tone: opt.tone, feedback: learningEnglish() ? undefined : opt.feedback }, extra || {}));
   convoState.nodeId = opt.next;
   convoState.showOptions = false;
   convoState.pendingFeedback = null;
   const nextNode = convo.nodes[convoState.nodeId];
   if (nextNode) {
-    convoState.transcript.push({ type: 'npc', ...nextNode.npc, ending: !!nextNode.ending });
-    speakNpcLineIfVoiceMode(nextNode.npc.es);
+    convoState.transcript.push({ type: 'npc', es: tgt(nextNode.npc), en: sup(nextNode.npc), ending: !!nextNode.ending });
+    speakNpcLineIfVoiceMode(tgt(nextNode.npc));
   }
   recordActivity();
 
@@ -1887,17 +1955,17 @@ function chooseConversationOption(optionIndex) {
   if (!node || !node.options) return;
   const opt = node.options[optionIndex];
   if (!opt) return;
-  advanceConversationWithOption(opt, opt.es);
+  advanceConversationWithOption(opt, tgt(opt));
 }
 
 function fallbackLocalGrade(convo, node, raw, localMatch) {
   if (localMatch.index !== null && localMatch.score >= CONVO_MATCH_THRESHOLD) {
     const opt = node.options[localMatch.index];
-    const modelDiffers = normalizeForCompare(raw) !== normalizeForCompare(opt.es);
-    advanceConversationWithOption(opt, raw.trim(), modelDiffers ? { modelEs: opt.es, modelEn: opt.en } : null);
+    const modelDiffers = normalizeForCompare(raw) !== normalizeForCompare(tgt(opt));
+    advanceConversationWithOption(opt, raw.trim(), modelDiffers ? { modelEs: tgt(opt), modelEn: sup(opt) } : null);
   } else {
     const idealOpt = node.options.find(o => o.tone === 'ideal') || node.options[0];
-    convoState.pendingFeedback = { tried: raw.trim(), modelEs: idealOpt.es, modelEn: idealOpt.en };
+    convoState.pendingFeedback = { tried: raw.trim(), modelEs: tgt(idealOpt), modelEn: sup(idealOpt) };
   }
 }
 
@@ -1941,7 +2009,7 @@ async function submitConversationAnswer() {
         advanceConversationWithOption(opt, raw.trim(), { aiFeedback: aiResult.feedback });
       } else {
         const idealOpt = node.options.find(o => o.tone === 'ideal') || node.options[0];
-        convoState.pendingFeedback = { tried: raw.trim(), modelEs: idealOpt.es, modelEn: idealOpt.en, aiFeedback: aiResult.feedback };
+        convoState.pendingFeedback = { tried: raw.trim(), modelEs: tgt(idealOpt), modelEn: sup(idealOpt), aiFeedback: aiResult.feedback };
       }
       renderConversations();
       setTimeout(() => { const el = document.getElementById('convo-answer-input'); if (el) el.focus(); }, 30);
@@ -2009,8 +2077,8 @@ async function submitFreeformAnswer() {
       lastEntry.tone = 'tip';
       lastEntry.feedback = result.feedback;
     }
-    convoState.transcript.push({ type: 'npc', es: result.replyEs, en: result.replyEn });
-    speakNpcLineIfVoiceMode(result.replyEs);
+    convoState.transcript.push({ type: 'npc', es: result.reply, en: result.replyTranslation });
+    speakNpcLineIfVoiceMode(result.reply);
   } else {
     showGroqErrorToast(result, "couldn't continue — try again");
   }
@@ -2045,8 +2113,8 @@ function conversationBubbleHTML(entry, idx) {
     <span class="text-xs text-ink-muted font-bold uppercase mb-1 px-1">${isNpc ? 'Ella' : 'Tú'}</span>
     <div class="rounded-2xl px-4 py-2.5 ${bubbleClass} shadow-sm flex items-start gap-2">
       <div class="flex-1 min-w-0">
-        <span class="font-es text-teal-brand block">${esc(entry.es)}</span>
-        ${entry.en ? `<span class="text-sm text-ink-muted block mt-0.5">${esc(entry.en)}</span>` : ''}
+        <span class="font-es text-teal-brand block" data-no-i18n>${esc(entry.es)}</span>
+        ${entry.en ? `<span class="text-sm text-ink-muted block mt-0.5" data-no-i18n>${esc(entry.en)}</span>` : ''}
       </div>
       ${isNpc ? `<button type="button" class="shrink-0 text-teal-brand hover:text-teal-brand-dark" data-speak="${esc(entry.es)}" title="Listen">🔊</button>` : ''}
     </div>
@@ -2054,7 +2122,7 @@ function conversationBubbleHTML(entry, idx) {
     ${entry.aiFeedback ? `<span class="mt-1 inline-flex items-center gap-1 text-xs font-bold border rounded-full px-2.5 py-0.5 text-success-text bg-success-bg border-success-border w-fit">✨ AI: nice, that works</span>` : ''}
     ${entry.feedback ? `<span class="text-xs text-ink-muted italic mt-1 px-1 max-w-xs">${esc(entry.feedback)}</span>` : ''}
     ${entry.aiFeedback ? `<span class="text-xs text-ink-muted italic mt-1 px-1 max-w-xs">${esc(entry.aiFeedback)}</span>` : ''}
-    ${entry.modelEs ? `<span class="text-xs text-ink-muted mt-1 px-1">Natural phrasing: <span class="font-es italic font-bold text-teal-brand">${esc(entry.modelEs)}</span>${entry.modelEn ? ` <span class="text-ink-muted">(${esc(entry.modelEn)})</span>` : ''}</span>` : ''}
+    ${entry.modelEs ? `<span class="text-xs text-ink-muted mt-1 px-1">Natural phrasing: <span class="font-es italic font-bold text-teal-brand" data-no-i18n>${esc(entry.modelEs)}</span>${entry.modelEn ? ` <span class="text-ink-muted" data-no-i18n>(${esc(entry.modelEn)})</span>` : ''}</span>` : ''}
   </div>`;
 }
 
@@ -2075,8 +2143,8 @@ function conversationInteractionHTML(node) {
     <div class="flex flex-col gap-2" data-convo-options>
       ${node.options.map((opt, i) => `
         <button type="button" class="text-left rounded-xl border border-border bg-card hover:bg-cream hover:border-teal-brand/40 transition-colors px-4 py-2.5 active:scale-[0.99]" data-convo-option="${i}">
-          <span class="font-es font-bold text-teal-brand block">${esc(opt.es)}</span>
-          <span class="text-xs text-ink-muted">${esc(opt.en)}</span>
+          <span class="font-es font-bold text-teal-brand block" data-no-i18n>${esc(tgt(opt))}</span>
+          <span class="text-xs text-ink-muted" data-no-i18n>${esc(sup(opt))}</span>
         </button>
       `).join('')}
     </div>
@@ -2090,7 +2158,7 @@ function conversationInteractionHTML(node) {
       <p class="text-sm text-error-text font-bold mb-1">Not quite — let's try that again 💪</p>
       <p class="text-sm text-ink-muted mb-2">You wrote: <span class="italic">"${esc(fb.tried)}"</span></p>
       ${fb.aiFeedback ? `<p class="text-sm text-ink mb-2">✨ ${esc(fb.aiFeedback)}</p>` : ''}
-      <p class="text-sm text-ink">A natural way to say it: <span class="font-es italic font-bold text-teal-brand">${esc(fb.modelEs)}</span> <span class="text-ink-muted">(${esc(fb.modelEn)})</span></p>
+      <p class="text-sm text-ink">A natural way to say it: <span class="font-es italic font-bold text-teal-brand" data-no-i18n>${esc(fb.modelEs)}</span> <span class="text-ink-muted" data-no-i18n>(${esc(fb.modelEn)})</span></p>
     </div>` : ''}
     <div class="flex gap-2">
       <input type="text" id="convo-answer-input" value="${esc(convoState.draftText || '')}" placeholder="${convoState.listening ? 'Escuchando...' : 'Escribe o pulsa 🎤 para hablar...'}" class="flex-1 rounded-lg border ${convoState.listening ? 'border-error-text/40' : 'border-border'} px-4 py-2 bg-card" autocomplete="off" autocorrect="off" spellcheck="false" />
@@ -2119,7 +2187,7 @@ function freeformInteractionHTML() {
   }
   return `
     <div class="flex gap-2">
-      <input type="text" id="convo-answer-input" value="${esc(convoState.draftText || '')}" placeholder="${convoState.listening ? 'Escuchando...' : 'Sigue la conversación en español...'}" class="flex-1 rounded-lg border ${convoState.listening ? 'border-error-text/40' : 'border-border'} px-4 py-2 bg-card" autocomplete="off" autocorrect="off" spellcheck="false" />
+      <input type="text" id="convo-answer-input" value="${esc(convoState.draftText || '')}" placeholder="${convoState.listening ? 'Escuchando...' : (learningEnglish() ? 'Sigue la conversación en inglés...' : 'Sigue la conversación en español...')}" class="flex-1 rounded-lg border ${convoState.listening ? 'border-error-text/40' : 'border-border'} px-4 py-2 bg-card" autocomplete="off" autocorrect="off" spellcheck="false" />
       ${speechRecognitionSupported() ? `<button type="button" class="shrink-0 rounded-lg border px-3 py-2 transition-colors ${convoState.listening ? 'bg-error-bg border-error-text/40 text-error-text animate-pulse' : 'bg-card border-border text-ink-muted hover:bg-cream hover:border-teal-brand/40'}" data-convo-mic title="${convoState.listening ? 'Listening... click to stop' : 'Speak your answer'}">${convoState.listening ? '⏹️' : '🎤'}</button>` : ''}
       <button type="button" class="rounded-lg bg-teal-brand text-white font-bold px-4 py-2 hover:bg-teal-brand-dark active:scale-95 transition-colors shrink-0" data-convo-submit>Enviar</button>
     </div>
@@ -2162,8 +2230,8 @@ function renderConversationPlayer(convo) {
       <div class="flex items-center gap-3 mb-4 pb-4 border-b border-border">
         <div class="w-11 h-11 rounded-full bg-teal-brand/10 flex items-center justify-center text-xl">${convo.icon}</div>
         <div class="flex-1 min-w-0">
-          <h2 class="font-heading font-bold text-lg text-ink leading-tight">${esc(convo.titleEs)}</h2>
-          <p class="text-xs text-ink-muted">${esc(convo.titleEn)}</p>
+          <h2 class="font-heading font-bold text-lg text-ink leading-tight">${esc(tgt({ es: convo.titleEs, en: convo.titleEn }))}</h2>
+          <p class="text-xs text-ink-muted">${esc(sup({ es: convo.titleEs, en: convo.titleEn }))}</p>
         </div>
         <button type="button" class="shrink-0 text-xs font-bold rounded-full px-3 py-1.5 border transition-colors ${getVoiceModeEnabled() ? 'bg-teal-brand text-white border-teal-brand' : 'bg-card border-border text-ink-muted hover:bg-cream'}" data-toggle-voice-mode title="Automatically read her lines aloud">${getVoiceModeEnabled() ? '🔊 Voz activada' : '🔇 Activar voz'}</button>
       </div>
@@ -2230,7 +2298,7 @@ function sidebarUnitListHTML() {
     const dot = complete ? '✅' : (stats.correct > 0 ? '🔶' : '⬜');
     return `<button type="button" class="flex items-center gap-2 py-2 pl-2 pr-3 text-sm text-ink-muted hover:text-teal-brand hover:bg-cream rounded-lg transition-colors text-left" data-go-unit="${esc(u.id)}">
       <span class="text-base">${u.icon}</span>
-      <span class="flex-1 truncate">${esc(u.titleEs)}</span>
+      <span class="flex-1 truncate">${esc(unitMain(u))}</span>
       <span class="text-xs">${dot}</span>
     </button>`;
   }).join('');
@@ -2274,6 +2342,7 @@ function setActiveNav(view) {
 
 function showView(view, opts) {
   opts = opts || {};
+  if (learningEnglish() && (view === 'verbs' || view === 'irregulars' || view === 'guide')) view = 'dashboard';
   currentView = view;
   if (view === 'unit' && opts.unitId) currentUnitId = opts.unitId;
 
@@ -2307,6 +2376,249 @@ function showView(view, opts) {
       if (acc && typeof acc.scrollIntoView === 'function') acc.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 80);
   }
+}
+
+
+/* ---------------------------------------------------------------------
+   UI TRANSLATION (Spanish interface when learning English)
+   The app's interface text is written in English (with some Spanish for the English-speaking
+   learner). When learning English, those labels are swapped for Spanish by exact-match lookup.
+   Lesson content (words, dialogues, transcripts) is marked data-no-i18n and never touched.
+   --------------------------------------------------------------------- */
+const I18N_ES = {
+  "Dashboard": "Inicio",
+  "Units": "Unidades",
+  "Unit": "Unidad",
+  "Vocabulary Hub": "Vocabulario",
+  "Conversations": "Conversaciones",
+  "Vocab": "Vocab.",
+  "Chat": "Charla",
+  "para aprender español.": "para aprender inglés.",
+  "day streak": "días seguidos",
+  "words known": "palabras conocidas",
+  "practice score": "puntuación de práctica",
+  "Let's start your Spanish journey.": "Empecemos tu camino con el inglés.",
+  "Pick up where you left off.": "Sigue donde lo dejaste.",
+  "¡Bienvenida de nuevo! 👋": "¡Qué bueno verte de nuevo! 👋",
+  "Practice a real conversation": "Practica una conversación real",
+  "Order coffee, meet someone new, ask for directions — type your own answers and see where it goes.": "Pide un café, conoce a alguien, pregunta cómo llegar — escribe tus propias respuestas y mira adónde te lleva.",
+  "Browse all 10 units of the course, from your first words to talking about the past.": "Explora las 10 unidades del curso, desde tus primeras palabras hasta hablar del pasado.",
+  "Completed ✓": "Completada ✓",
+  "Continue →": "Continuar →",
+  "Start →": "Empezar →",
+  "← Back to Units": "← Volver a Unidades",
+  "Mark unit as complete": "Marcar unidad como completada",
+  "✓ Unit completed": "✓ Unidad completada",
+  "Vocabulary": "Vocabulario",
+  "Dialogue": "Diálogo",
+  "Practice": "Práctica",
+  "Grammar": "Gramática",
+  "Show all translations 🔁": "Mostrar todas las traducciones 🔁",
+  "Check": "Comprobar",
+  "✓ Correct!": "✓ ¡Correcto!",
+  "Not quite — the answer is": "No exactamente — la respuesta es",
+  "Try again": "Inténtalo de nuevo",
+  "Choose a unit": "Elige una unidad",
+  "¡Bienvenida a tu curso de español!": "¡Te damos la bienvenida a tu curso de inglés!",
+  "🔀 Shuffle / Quiz me": "🔀 Mezclar / Ponme a prueba",
+  "📇 Exit quiz": "📇 Salir del quiz",
+  "Next word →": "Siguiente palabra →",
+  "All words": "Todas las palabras",
+  "All": "Todas",
+  "Not quite — it's": "No exactamente — es",
+  "Greetings": "Saludos",
+  "Numbers": "Números",
+  "Family": "Familia",
+  "Food": "Comida",
+  "Professions": "Profesiones",
+  "Time & Days": "Tiempo y días",
+  "City & Places": "Ciudad y lugares",
+  "Descriptions & Personality": "Descripciones y personalidad",
+  "Clothes & Colors": "Ropa y colores",
+  "Real-life scenarios — type your own answer in Spanish and get feedback. Stuck? Type \"no sé\" any time to see some options. 💬": "Situaciones reales — escribe tu propia respuesta en inglés y recibe comentarios. ¿Atascado? Escribe \"no sé\" cuando quieras para ver opciones. 💬",
+  "⚙️ AI feedback": "⚙️ Corrección con IA",
+  "✨ AI feedback on": "✨ Corrección con IA activada",
+  "⚙️ Set up AI feedback": "⚙️ Activar corrección con IA",
+  "← Back to Conversations": "← Volver a Conversaciones",
+  "← All conversations": "← Todas las conversaciones",
+  "🔁 Try again": "🔁 Intentar de nuevo",
+  "No problem — pick one:": "Sin problema — elige una:",
+  "✍️ Try typing it myself instead": "✍️ Prefiero escribirlo yo",
+  "Not quite — let's try that again 💪": "No exactamente — ¡probemos otra vez! 💪",
+  "You wrote:": "Escribiste:",
+  "A natural way to say it:": "Una forma natural de decirlo:",
+  "Natural phrasing:": "Forma natural:",
+  "✨ Checking your answer...": "✨ Revisando tu respuesta...",
+  "⭐ Great choice": "⭐ Muy buena elección",
+  "👍 Also fine": "👍 También vale",
+  "💡 Works — small tip": "💡 Vale — pequeño consejo",
+  "✨ AI: nice, that works": "✨ IA: bien, eso funciona",
+  "Want longer conversations?": "¿Quieres conversaciones más largas?",
+  "Set up AI feedback": "Activa la corrección con IA",
+  "to keep chatting past the script.": "para seguir charlando más allá del guion.",
+  "Listen": "Escuchar",
+  "Speak your answer": "Di tu respuesta",
+  "Listening... click to stop": "Escuchando... toca para parar",
+  "Automatically read her lines aloud": "Leer sus frases en voz alta automáticamente",
+  "Escribe o pulsa 🎤 para hablar...": "Escribe o pulsa 🎤 para hablar en inglés...",
+  "✨ AI conversation feedback": "✨ Corrección de conversación con IA",
+  "Optional. Without a key, typed answers in Conversations are checked against a fixed set of known-good responses. With a free Groq API key, answers are graded by AI instead — so it understands any valid way of phrasing a reply, not just the scripted ones.": "Opcional. Sin clave, las respuestas escritas en Conversaciones se comparan con un conjunto fijo de respuestas correctas. Con una clave gratuita de Groq, la IA las corrige — así entiende cualquier forma válida de responder, no solo las del guion.",
+  "Get a free key at": "Consigue una clave gratis en",
+  "(sign in, click \"Create API Key\"). It's stored only in this browser — it's never written into the shared file and never sent anywhere except directly to Groq.": "(inicia sesión y pulsa \"Create API Key\"). Se guarda solo en este navegador: nunca se escribe en el archivo compartido ni se envía a ningún sitio salvo directamente a Groq.",
+  "Groq API key": "Clave de API de Groq",
+  "Save": "Guardar",
+  "Remove": "Quitar",
+  "✓ AI feedback is currently on.": "✓ La corrección con IA está activada.",
+  "AI feedback is currently off — using offline matching.": "La corrección con IA está desactivada — se usan las respuestas del guion.",
+  "AI feedback is on. Here it runs through your own Claude account, so there is no key to set up. Your typed or spoken answers are checked by Claude and you can keep chatting past the script.": "La corrección con IA está activada. Aquí funciona con tu propia cuenta de Claude, así que no hay que configurar ninguna clave. Claude revisa tus respuestas escritas o habladas y puedes seguir charlando más allá del guion.",
+  "AI feedback is not available in this view, so answers are checked against the scripted responses.": "La corrección con IA no está disponible aquí, así que las respuestas se comparan con las del guion.",
+  "¡Unidad completada! 🎉 Great work.": "¡Unidad completada! 🎉 Buen trabajo.",
+  "AI feedback turned off": "Corrección con IA desactivada",
+  "✨ AI feedback enabled": "✨ Corrección con IA activada",
+  "AI feedback settings saved": "Ajustes guardados",
+  "Didn't catch that — try again.": "No te he entendido — inténtalo de nuevo.",
+  "Could not start voice input.": "No se pudo iniciar la entrada de voz.",
+  "Microphone access was blocked — check your browser/site permissions.": "Se bloqueó el micrófono — revisa los permisos del navegador o del sitio.",
+  "Voice input had a problem — try again or type instead.": "Hubo un problema con la voz — inténtalo de nuevo o escribe.",
+  "Voice input is not supported in this browser — try Chrome or Edge.": "Este navegador no admite la voz — prueba Chrome o Edge.",
+  "Voice input was declined — you can still type.": "Se rechazó la voz — aún puedes escribir.",
+  "Could not save the key in this browser — try a normal (non-private) window with cookies/site data allowed.": "No se pudo guardar la clave en este navegador — prueba una ventana normal (no privada) con cookies permitidas.",
+  "That key contains unexpected characters (often a copy-paste artifact) — try copying it again from console.groq.com/keys.": "Esa clave tiene caracteres inesperados (suele pasar al copiar y pegar) — cópiala de nuevo desde console.groq.com/keys."
+};
+const I18N_SKIP = '[data-no-i18n],.quiz-option,.hub-quiz-option,script,style';
+const I18N_SUFFIX = { 'checked offline instead': 'se revisó con el guion', "couldn't continue — try again": 'no se pudo continuar — inténtalo de nuevo' };
+const I18N_PATTERNS = [
+  [/^(\d+)\/(\d+) practice$/, (m, a, b) => a + '/' + b + ' práctica'],
+  [/^(\d+)\/(\d+) practice correct$/, (m, a, b) => a + '/' + b + ' respuestas correctas'],
+  [/^Browse, search, and quiz yourself on ~(\d+) words across 9 everyday topics\.$/, (m, n) => 'Explora, busca y ponte a prueba con ~' + n + ' palabras de 9 temas cotidianos.'],
+  [/^of ~(\d+) words known ⭐$/, (m, n) => 'de ~' + n + ' palabras conocidas ⭐'],
+  [/^Your Groq key was rejected \((.*)\) — double-check it in ⚙️ AI feedback\.$/, (m, s) => 'Tu clave de Groq fue rechazada (' + (I18N_SUFFIX[s] || s) + ') — revísala en ⚙️ Corrección con IA.'],
+  [/^Claude access was declined \((.*)\)\.$/, (m, s) => 'Se rechazó el acceso a Claude (' + (I18N_SUFFIX[s] || s) + ').'],
+  [/^(Groq|Claude) rate limit hit \((.*)\)\. Try again shortly\.$/, (m, who, s) => 'Límite de uso de ' + who + ' alcanzado (' + (I18N_SUFFIX[s] || s) + '). Inténtalo en un momento.'],
+  [/^Could not reach AI feedback — (.*)\.$/, (m, s) => 'No se pudo contactar con la corrección con IA — ' + (I18N_SUFFIX[s] || s) + '.'],
+  [/^Could not reach Groq \(network or CORS issue\) — (.*)\.$/, (m, s) => 'No se pudo contactar con Groq — ' + (I18N_SUFFIX[s] || s) + '.'],
+];
+
+function i18nLookup(s) {
+  if (Object.prototype.hasOwnProperty.call(I18N_ES, s)) return I18N_ES[s];
+  for (const [re, fn] of I18N_PATTERNS) { const m = s.match(re); if (m) return fn.apply(null, m); }
+  // category pills: "Greetings (22)" and "Greetings · best 3 (22)"
+  const m = s.match(/^(.*?)(?: · best (\d+))?(?: \((\d+)\))?$/);
+  if (m && (m[2] || m[3]) && Object.prototype.hasOwnProperty.call(I18N_ES, m[1])) {
+    return I18N_ES[m[1]] + (m[2] ? ' · mejor ' + m[2] : '') + (m[3] ? ' (' + m[3] + ')' : '');
+  }
+  return null;
+}
+
+const _i18nOrig = new Map();      // text node -> original text
+const _i18nAttrOrig = new Map();  // element -> { attr: original }
+const I18N_ATTRS = ['placeholder', 'title', 'aria-label'];
+
+function i18nTextNode(n) {
+  const raw = n.nodeValue;
+  const t = raw.replace(/\s+/g, ' ').trim();
+  if (!t) return;
+  const tr = i18nLookup(t);
+  if (tr == null || tr === t) return;
+  if (!_i18nOrig.has(n)) _i18nOrig.set(n, raw);
+  n.nodeValue = raw.match(/^\s*/)[0] + tr + raw.match(/\s*$/)[0];
+}
+
+function i18nAttrs(el) {
+  if (el.closest(I18N_SKIP)) return;
+  I18N_ATTRS.forEach(a => {
+    const v = el.getAttribute(a);
+    if (!v) return;
+    const tr = i18nLookup(v.trim());
+    if (tr == null || tr === v.trim()) return;
+    const rec = _i18nAttrOrig.get(el) || {};
+    if (!(a in rec)) rec[a] = v;
+    _i18nAttrOrig.set(el, rec);
+    el.setAttribute(a, tr);
+  });
+}
+
+function i18nWalk(root) {
+  if (!root) return;
+  if (root.nodeType === 3) {
+    if (root.parentElement && !root.parentElement.closest(I18N_SKIP)) i18nTextNode(root);
+    return;
+  }
+  if (root.nodeType !== 1 || root.closest(I18N_SKIP)) return;
+  const walker = document.createTreeWalker(root, 4);
+  let n;
+  while ((n = walker.nextNode())) {
+    if (n.parentElement && !n.parentElement.closest(I18N_SKIP)) i18nTextNode(n);
+  }
+  i18nAttrs(root);
+  root.querySelectorAll('[placeholder],[title],[aria-label]').forEach(i18nAttrs);
+}
+
+let _i18nObserver = null;
+const I18N_OBS_OPTS = { childList: true, subtree: true, characterData: true };
+function i18nStartObserver() {
+  if (_i18nObserver || typeof MutationObserver === 'undefined' || !document.body) return;
+  _i18nObserver = new MutationObserver(muts => {
+    if (!learningEnglish()) return;
+    _i18nObserver.disconnect(); // don't react to our own edits
+    try {
+      muts.forEach(m => {
+        if (m.type === 'childList') m.addedNodes.forEach(i18nWalk);
+        else if (m.type === 'characterData') i18nWalk(m.target);
+      });
+    } finally { _i18nObserver.observe(document.body, I18N_OBS_OPTS); }
+  });
+  _i18nObserver.observe(document.body, I18N_OBS_OPTS);
+}
+
+function i18nRestoreAll() {
+  _i18nOrig.forEach((orig, n) => { if (n.isConnected) n.nodeValue = orig; });
+  _i18nOrig.clear();
+  _i18nAttrOrig.forEach((rec, el) => { if (el.isConnected) Object.keys(rec).forEach(a => el.setAttribute(a, rec[a])); });
+  _i18nAttrOrig.clear();
+}
+
+function i18nApplyAll() {
+  if (learningEnglish()) {
+    i18nStartObserver();
+    if (_i18nObserver) _i18nObserver.disconnect();
+    try { i18nWalk(document.body); } finally { if (_i18nObserver) _i18nObserver.observe(document.body, I18N_OBS_OPTS); }
+  } else {
+    i18nRestoreAll();
+  }
+}
+
+function applyDirectionToChrome() {
+  document.body.classList.toggle('learn-english', learningEnglish());
+  document.title = learningEnglish() ? '¡Vamos! — Tu curso de inglés' : '¡Vamos! — Tu curso de español';
+  const btn = document.getElementById('dir-toggle');
+  if (btn) {
+    btn.innerHTML = learningEnglish()
+      ? '<span class="sm:hidden">ES→EN</span><span class="hidden sm:inline">Aprendiendo inglés ⇄</span>'
+      : '<span class="sm:hidden">EN→ES</span><span class="hidden sm:inline">Learning Spanish ⇄</span>';
+    btn.title = learningEnglish()
+      ? 'Estás aprendiendo inglés. Toca para cambiar y aprender español.'
+      : "You're learning Spanish. Tap to switch and learn English (aprender inglés).";
+  }
+  if (typeof i18nApplyAll === 'function') i18nApplyAll();
+}
+
+function setDirection(dir) {
+  if (dir === LEARN) return;
+  stopVoiceInput();
+  saveProgress();
+  LEARN = dir;
+  try { localStorage.setItem(DIR_STORAGE, dir); } catch (e) { /* stays for this visit only */ }
+  PROGRESS = loadProgress();
+  Object.assign(convoState, { activeId: null, nodeId: null, transcript: [], showOptions: false, pendingFeedback: null, thinking: false, listening: false, draftText: '', freeform: false });
+  Object.assign(hubState, { search: '', category: 'all', quizMode: false, quizAnswered: false });
+  currentQuizChoice = null;
+  closeModal();
+  applyDirectionToChrome();
+  refreshSidebarUnitList();
+  if (currentView === 'unit' && currentUnitId) showView('unit', { unitId: currentUnitId });
+  else showView(currentView);
+  if (!PROGRESS.hasSeenWelcome) showWelcomeModal();
 }
 
 function handleHashRoute(initial) {
@@ -2359,8 +2671,8 @@ function showUnitPickerModal() {
           return `<button type="button" class="flex items-center gap-3 py-3 text-left hover:text-teal-brand transition-colors" data-go-unit="${esc(u.id)}" data-close-modal>
             <span class="text-xl">${u.icon}</span>
             <span class="flex-1">
-              <span class="block font-body font-semibold text-sm">${esc(u.titleEs)}</span>
-              <span class="block text-xs text-ink-muted">${esc(u.titleEn)}</span>
+              <span class="block font-body font-semibold text-sm">${esc(unitMain(u))}</span>
+              <span class="block text-xs text-ink-muted">${esc(unitSub(u))}</span>
             </span>
             <span>${complete ? '✅' : ''}</span>
           </button>`;
@@ -2573,7 +2885,8 @@ function showAiSettingsModal() {
 async function gradeAnswerWithGroq(convo, transcriptSoFar, userAnswer) {
   if (!aiEnabled()) return null;
   const historyLines = transcriptSoFar.map(e => e.type === 'npc' ? `NPC: ${e.es} (${e.en})` : `Learner: ${e.es}`).join('\n');
-  const prompt = `You are a warm, encouraging Spanish tutor helping a true beginner (A1-A2 level) practice a role-play conversation. Missing accents, small typos, or informal punctuation should never be penalized.
+  const L = aiLang();
+  const prompt = `You are a warm, encouraging ${L.target} tutor helping a true beginner (A1-A2 level) practice a role-play conversation in ${L.target}. The learner's native language is ${L.native}. Missing accents, small typos, or informal punctuation should never be penalized.
 
 Scenario: ${convo.titleEn} — ${convo.description}
 
@@ -2582,7 +2895,7 @@ ${historyLines}
 
 The learner's new reply: "${userAnswer}"
 
-Judge whether this is a reasonable, understandable, and contextually appropriate Spanish response for a beginner at this point in the conversation — it does NOT need to match any specific pre-written sentence, any valid natural phrasing counts. Respond with ONLY strict JSON, no markdown, no code fences: {"appropriate": true or false, "feedback": "one short, warm, specific sentence in English about this exact reply"}`;
+Judge whether this is a reasonable, understandable, and contextually appropriate ${L.target} response for a beginner at this point in the conversation — it does NOT need to match any specific pre-written sentence, any valid natural phrasing counts. Respond with ONLY strict JSON, no markdown, no code fences: {"appropriate": true or false, "feedback": "one short, warm, specific sentence in ${L.native} about this exact reply"}`;
 
   const parsed = await aiJson(prompt, 0.3, 12000);
   if (!parsed || parsed.error) return parsed;
@@ -2595,20 +2908,24 @@ Judge whether this is a reasonable, understandable, and contextually appropriate
 async function continueConversationWithGroq(convo, transcriptSoFar) {
   if (!aiEnabled()) return null;
   const historyLines = transcriptSoFar.map(e => e.type === 'npc' ? `NPC: ${e.es}${e.en ? ' (' + e.en + ')' : ''}` : `Learner: ${e.es}`).join('\n');
-  const prompt = `You are role-playing as a friendly native Spanish speaker having a real, natural conversation with a true beginner (A1-A2 level) Spanish learner. The scenario below is just how the conversation started — feel completely free to follow the learner wherever they take it, including totally different topics. Real conversations wander, and that's a good thing here: don't steer back to the original topic, just respond naturally to whatever they said (like a friendly person, not a teacher running a script) and ask a natural follow-up question to keep things going. Keep your reply short and natural (one or two sentences). Missing accents, small typos, or informal punctuation in the learner's Spanish should never be penalized, and going off-topic must never count as "not appropriate" — that judgment is ONLY about whether the Spanish itself is understandable for a beginner, never about staying on topic.
+  const L = aiLang();
+  const prompt = `You are role-playing as a friendly native ${L.target} speaker having a real, natural conversation with a true beginner (A1-A2 level) ${L.target} learner whose native language is ${L.native}. The scenario below is just how the conversation started — feel completely free to follow the learner wherever they take it, including totally different topics. Real conversations wander, and that's a good thing here: don't steer back to the original topic, just respond naturally to whatever they said (like a friendly person, not a teacher running a script) and ask a natural follow-up question to keep things going. Keep your reply short and natural (one or two sentences), in simple ${L.target}. Missing accents, small typos, or informal punctuation in the learner's ${L.target} should never be penalized, and going off-topic must never count as "not appropriate" — that judgment is ONLY about whether the ${L.target} itself is understandable for a beginner, never about staying on topic.
 
 Original scenario (just context for how the conversation started): ${convo.titleEn} — ${convo.description}
 
 Conversation so far:
 ${historyLines}
 
-Respond with ONLY strict JSON, no markdown, no code fences: {"appropriate": true or false (true unless the learner's Spanish was genuinely hard to understand or badly malformed — never base this on topic), "feedback": "if appropriate is false, one short warm sentence in English gently noting what to fix — otherwise an empty string", "replyEs": "your short in-character reply in Spanish, naturally continuing wherever the conversation goes", "replyEn": "English translation of replyEs"}`;
+Respond with ONLY strict JSON, no markdown, no code fences: {"appropriate": true or false (true unless the learner's ${L.target} was genuinely hard to understand or badly malformed — never base this on topic), "feedback": "if appropriate is false, one short warm sentence in ${L.native} gently noting what to fix — otherwise an empty string", "reply": "your short in-character reply in ${L.target}, naturally continuing wherever the conversation goes", "replyTranslation": "${L.native} translation of the reply"}`;
 
   const parsed = await aiJson(prompt, 0.6, 15000);
   if (!parsed || parsed.error) return parsed;
-  if (typeof parsed.replyEs !== 'string' || !parsed.replyEs) {
+  const reply = parsed.reply || parsed.replyEs;
+  if (typeof reply !== 'string' || !reply) {
     return { error: 'parse', message: 'Unexpected response shape from the AI' };
   }
+  parsed.reply = reply;
+  parsed.replyTranslation = parsed.replyTranslation || parsed.replyEn || '';
   return parsed;
 }
 
@@ -2617,7 +2934,7 @@ Respond with ONLY strict JSON, no markdown, no code fences: {"appropriate": true
    --------------------------------------------------------------------- */
 function speak(text) {
   if (HOSTED_TTS) {
-    HOSTED_TTS.speak(text, { language: 'es', rate: 0.95 }).catch(() => { speakBrowser(text); });
+    HOSTED_TTS.speak(text, { language: learningEnglish() ? 'en' : 'es', rate: 0.95 }).catch(() => { speakBrowser(text); });
     return;
   }
   speakBrowser(text);
@@ -2628,7 +2945,7 @@ function speakBrowser(text) {
     if (!('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'es-ES';
+    u.lang = speechLang();
     u.rate = 0.92;
     window.speechSynthesis.speak(u);
   } catch (e) { /* no-op: speech synthesis unavailable */ }
@@ -2761,6 +3078,12 @@ document.addEventListener('click', function (e) {
   // ---- Conversations: submit typed answer ----
   if (e.target.closest('[data-convo-submit]')) {
     if (convoState.freeform) submitFreeformAnswer(); else submitConversationAnswer();
+    return;
+  }
+
+  // ---- Learning direction toggle ----
+  if (e.target.closest('[data-toggle-direction]')) {
+    setDirection(learningEnglish() ? 'en-es' : 'es-en');
     return;
   }
 
@@ -3088,6 +3411,7 @@ document.addEventListener('input', function (e) {
    16. INIT
    --------------------------------------------------------------------- */
 document.addEventListener('DOMContentLoaded', function () {
+  applyDirectionToChrome();
   initHostedBridges();
   refreshSidebarUnitList();
   handleHashRoute(true);
