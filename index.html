@@ -120,6 +120,8 @@ tailwind.config = {
     100% { transform: scale(1); }
   }
   .pulse-anim { animation: pulseScale 0.3s ease-in-out; }
+  @keyframes botRing { 0% { box-shadow: 0 0 0 0 rgba(225,29,72,.35); } 100% { box-shadow: 0 0 0 26px rgba(225,29,72,0); } }
+  .bot-ring { animation: botRing 1.4s ease-out infinite; }
 
   /* ---------- Celebration burst ---------- */
   .burst-particle {
@@ -222,6 +224,10 @@ tailwind.config = {
     <span class="text-xl">💬</span><span class="font-body font-bold text-sm tracking-wide">Conversations</span>
   </button>
 
+  <button data-nav="botchat" class="nav-item flex items-center gap-3 px-5 py-3 text-left text-ink-muted hover:bg-cream transition-colors">
+    <span class="text-xl">🎧</span><span class="font-body font-bold text-sm tracking-wide">Bot Conversations</span>
+  </button>
+
   <div class="mt-auto px-5 pt-4 text-xs text-ink-muted border-t border-border/70 mx-2">
     Hecho con <span class="text-rose-brand">♥</span> para aprender español.
   </div>
@@ -246,6 +252,9 @@ tailwind.config = {
   </button>
   <button data-nav="conversations" class="nav-item-mobile flex flex-col items-center justify-center gap-0.5 text-ink-muted flex-1 h-full">
     <span class="text-lg">💬</span><span class="text-[10px] font-bold">Chat</span>
+  </button>
+  <button data-nav="botchat" class="nav-item-mobile flex flex-col items-center justify-center gap-0.5 text-ink-muted flex-1 h-full">
+    <span class="text-lg">🎧</span><span class="text-[10px] font-bold">Talk</span>
   </button>
 </nav>
 
@@ -277,6 +286,9 @@ tailwind.config = {
 
       <!-- ---------------- CONVERSATIONS VIEW ---------------- -->
       <section id="view-conversations" class="view-section space-y-6"></section>
+
+      <!-- ---------------- BOT CONVERSATIONS VIEW ---------------- -->
+      <section id="view-botchat" class="view-section space-y-6"></section>
 
     </div>
   </div>
@@ -1177,6 +1189,15 @@ function renderDashboard() {
         <span class="block text-sm text-ink-muted">Order coffee, meet someone new, ask for directions — type your own answers and see where it goes.</span>
       </span>
       <span class="text-amber-brand-dark font-bold text-xl">→</span>
+    </button>
+
+    <button type="button" data-nav="botchat" class="w-full rounded-2xl bg-teal-brand/10 border border-teal-brand/30 hover:bg-teal-brand/15 transition-colors shadow-sm p-5 flex items-center gap-4 text-left">
+      <span class="text-3xl">🎧</span>
+      <span class="flex-1">
+        <span class="block font-heading font-bold text-lg text-ink">Talk like on a phone call</span>
+        <span class="block text-sm text-ink-muted">Hands-free voice chat with a friendly bot — put in your earbuds and go for a walk.</span>
+      </span>
+      <span class="text-teal-brand font-bold text-xl">→</span>
     </button>
 
     <div>
@@ -2287,7 +2308,7 @@ function refreshKnownWordDisplays() {
 /* ---------------------------------------------------------------------
    13. SIDEBAR / NAVIGATION
    --------------------------------------------------------------------- */
-const VIEW_IDS = ['dashboard', 'units', 'unit', 'vocab', 'guide', 'verbs', 'irregulars', 'conversations'];
+const VIEW_IDS = ['dashboard', 'units', 'unit', 'vocab', 'guide', 'verbs', 'irregulars', 'conversations', 'botchat'];
 let currentView = 'dashboard';
 let currentUnitId = null;
 
@@ -2335,6 +2356,7 @@ function setActiveNav(view) {
     verbs: 'Verb Tenses',
     irregulars: 'Irregular Verbs',
     conversations: 'Conversations',
+    botchat: 'Bot Conversations',
   };
   const bc = document.getElementById('breadcrumb');
   if (bc) bc.textContent = breadcrumbMap[view] || '';
@@ -2343,6 +2365,7 @@ function setActiveNav(view) {
 function showView(view, opts) {
   opts = opts || {};
   if (learningEnglish() && (view === 'verbs' || view === 'irregulars' || view === 'guide')) view = 'dashboard';
+  if (view !== 'botchat' && bot.running) botEnd();
   currentView = view;
   if (view === 'unit' && opts.unitId) currentUnitId = opts.unitId;
 
@@ -2356,6 +2379,7 @@ function showView(view, opts) {
   else if (view === 'verbs') { renderVerbs(); }
   else if (view === 'irregulars') { renderIrregulars(); }
   else if (view === 'conversations') { renderConversations(); }
+  else if (view === 'botchat') { renderBotChat(); }
 
   const targetEl = document.getElementById(`view-${view}`);
   if (targetEl) targetEl.classList.add('active');
@@ -2391,6 +2415,10 @@ const I18N_ES = {
   "Unit": "Unidad",
   "Vocabulary Hub": "Vocabulario",
   "Conversations": "Conversaciones",
+  "Bot Conversations": "Conversaciones con bot",
+  "Talk": "Hablar",
+  "Talk like on a phone call": "Habla como en una llamada",
+  "Hands-free voice chat with a friendly bot — put in your earbuds and go for a walk.": "Charla de voz con un bot amigable, sin usar las manos — ponte los auriculares y sal a pasear.",
   "Vocab": "Vocab.",
   "Chat": "Charla",
   "para aprender español.": "para aprender inglés.",
@@ -2605,6 +2633,7 @@ function applyDirectionToChrome() {
 
 function setDirection(dir) {
   if (dir === LEARN) return;
+  botEnd();
   stopVoiceInput();
   saveProgress();
   LEARN = dir;
@@ -2630,6 +2659,7 @@ function handleHashRoute(initial) {
   if (hash === 'verbs') { showView('verbs'); return; }
   if (hash === 'irregulars') { showView('irregulars'); return; }
   if (hash === 'conversations') { showView('conversations'); return; }
+  if (hash === 'botchat') { showView('botchat'); return; }
   if (hash.startsWith('unit-')) { showView('unit', { unitId: hash }); return; }
   showView('dashboard');
 }
@@ -2768,9 +2798,22 @@ function initHostedBridges() {
   use('tts').then(t => { if (t) HOSTED_TTS = t; });
   use('dictation').then(d => {
     if (!d) return;
-    d.onPartial(({ text }) => { if (hostedDictAccept) setHostedDraft(joinSpoken(hostedDictFinal, text)); });
-    d.onFinal(({ text }) => { if (hostedDictAccept) { hostedDictFinal = joinSpoken(hostedDictFinal, text); setHostedDraft(hostedDictFinal); } });
+    d.onPartial(({ text }) => {
+      if (bot.running && bot.hostedActive) { botHeard(joinSpoken(bot.accum, joinSpoken(bot.hostedFinal, text))); return; }
+      if (hostedDictAccept) setHostedDraft(joinSpoken(hostedDictFinal, text));
+    });
+    d.onFinal(({ text }) => {
+      if (bot.running && bot.hostedActive) { bot.hostedFinal = joinSpoken(bot.hostedFinal, text); botHeard(joinSpoken(bot.accum, bot.hostedFinal)); return; }
+      if (hostedDictAccept) { hostedDictFinal = joinSpoken(hostedDictFinal, text); setHostedDraft(hostedDictFinal); }
+    });
     d.onState(({ state }) => {
+      if (state === 'idle' && bot.running && bot.hostedActive) {
+        const tok = bot.token;
+        bot.hostedActive = false;
+        bot.accum = joinSpoken(bot.accum, bot.hostedFinal); bot.hostedFinal = '';
+        if (!bot.paused && bot.phase === 'listening') setTimeout(() => { if (tok === bot.token && bot.running && !bot.paused && bot.phase === 'listening') botHostedStart(tok); }, 150);
+        return;
+      }
       if (state === 'idle' && hostedDictActive) {
         hostedDictActive = false; hostedDictAccept = false;
         convoState.listening = false;
@@ -2930,6 +2973,587 @@ Respond with ONLY strict JSON, no markdown, no code fences: {"appropriate": true
 }
 
 /* ---------------------------------------------------------------------
+   BOT CONVERSATIONS — hands-free, phone-call style voice chat
+   Loop: bot speaks -> chime -> mic opens -> learner talks -> a pause ends their turn ->
+   AI replies -> bot speaks -> repeat. No taps needed once the call has started.
+   --------------------------------------------------------------------- */
+const BOT_PREFS_KEY = 'vamos_bot_prefs';
+const BOT_TOPICS = [
+  { id: 'free',    icon: '💬', en: 'Anything',   es: 'De todo',        hint: 'anything the learner feels like talking about' },
+  { id: 'daily',   icon: '🏠', en: 'Daily life', es: 'Vida diaria',    hint: 'everyday life: routines, family, home, weather, plans' },
+  { id: 'food',    icon: '🍽️', en: 'Food',       es: 'Comida',         hint: 'food: favourite dishes, cooking, restaurants, shopping for groceries' },
+  { id: 'travel',  icon: '✈️', en: 'Travel',     es: 'Viajes',         hint: 'travel: places, holidays, directions, transport' },
+  { id: 'hobbies', icon: '🎧', en: 'Hobbies',    es: 'Tiempo libre',   hint: 'hobbies and free time: music, sport, films, books, weekends' },
+];
+const BOT_OPENERS = {
+  es: {
+    free:    ['¡Hola! ¿Cómo estás hoy? ¿Qué tal tu día?', 'Hi! How are you today? How is your day going?'],
+    daily:   ['¡Hola! ¿Qué has hecho hoy?', 'Hi! What have you done today?'],
+    food:    ['¡Hola! ¿Qué te gusta comer? ¿Cuál es tu comida favorita?', 'Hi! What do you like to eat? What is your favourite food?'],
+    travel:  ['¡Hola! ¿Te gusta viajar? ¿Adónde quieres ir?', 'Hi! Do you like travelling? Where do you want to go?'],
+    hobbies: ['¡Hola! ¿Qué te gusta hacer en tu tiempo libre?', 'Hi! What do you like to do in your free time?'],
+  },
+  en: {
+    free:    ['Hi! How are you today? How is your day going?', '¡Hola! ¿Cómo estás hoy? ¿Qué tal tu día?'],
+    daily:   ['Hi! What have you done today?', '¡Hola! ¿Qué has hecho hoy?'],
+    food:    ['Hi! What do you like to eat? What is your favorite food?', '¡Hola! ¿Qué te gusta comer? ¿Cuál es tu comida favorita?'],
+    travel:  ['Hi! Do you like to travel? Where would you like to go?', '¡Hola! ¿Te gusta viajar? ¿Adónde quieres ir?'],
+    hobbies: ['Hi! What do you like to do in your free time?', '¡Hola! ¿Qué te gusta hacer en tu tiempo libre?'],
+  },
+};
+// Short spoken commands (checked on the normalised transcript, only when the whole turn is a few words).
+const BOT_CMDS = [
+  { id: 'end',       re: /^(adios|hasta luego|hasta manana|terminar|terminemos|colgar|salir|acabar|stop|end|end call|finish|quit|goodbye|bye|bye bye|thats all|that is all)( (please|por favor|call|llamada|conversacion|conversation|la llamada))?$/ },
+  { id: 'repeat',    re: /^(repite|repitelo|repiteme|repetir|repeat|repeat that|say that again|say it again|again|otra vez|de nuevo|what|como|que|perdon|pardon|sorry|come again|puedes repetir|puedes repetirlo|can you repeat|can you repeat that|could you repeat that|no te escuche|no te he oido)( (please|por favor))?$/ },
+  { id: 'slow',      re: /^(mas despacio|despacio|habla mas despacio|hablas mas despacio|mas lento|slower|slow down|speak slower|speak more slowly|more slowly|can you speak slower|talk slower)( (please|por favor))?$/ },
+  { id: 'fast',      re: /^(mas rapido|velocidad normal|normal speed|normal|faster|speed up|speak faster|habla mas rapido)( (please|por favor))?$/ },
+  { id: 'translate', re: /^(traduce|traducelo|traduccion|traduceme|translate|translate that|in english|en ingles|in spanish|en espanol|que significa|que quiere decir|what does that mean|what does it mean|no entiendo|no lo entiendo|no entendi|i dont understand|i do not understand|i dont get it)( (please|por favor))?$/ },
+];
+
+function botLoadPrefs() {
+  const d = { topic: 'free', level: 'beginner', patience: 2000, slow: false, chime: true, showText: true, tipsAloud: false };
+  try {
+    const s = JSON.parse(localStorage.getItem(BOT_PREFS_KEY) || 'null');
+    if (s && typeof s === 'object') Object.assign(d, s);
+  } catch (e) { /* defaults */ }
+  return d;
+}
+const bot = {
+  prefs: botLoadPrefs(),
+  running: false, paused: false, phase: 'idle', pauseReason: '',
+  turns: [], tips: [], heard: '', accum: '',
+  token: 0, callId: 0, flow: 0,
+  silenceTimer: null, idleTimer: null, recog: null,
+  hostedActive: false, hostedFinal: '',
+  cancelSpeech: null, pendingSpeak: null,
+  nudges: 0, fastEnds: 0, errors: 0,
+  wakeLock: null, summary: null, revealTr: false, peek: false, startedAt: 0,
+};
+function botSavePrefs() { try { localStorage.setItem(BOT_PREFS_KEY, JSON.stringify(bot.prefs)); } catch (e) { /* not persisted */ } }
+function botT(en, es) { return learningEnglish() ? es : en; }
+function botName() { return learningEnglish() ? 'Emma' : 'Sofía'; }
+function botLangCode() { return learningEnglish() ? 'en' : 'es'; }
+function botNativeCode() { return learningEnglish() ? 'es' : 'en'; }
+function botLastBot() { for (let i = bot.turns.length - 1; i >= 0; i--) if (bot.turns[i].role === 'bot') return bot.turns[i]; return null; }
+function botIsMobile() { return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || ''); }
+
+function botNormalize(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/['’`]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function botDetectCommand(text) {
+  const n = botNormalize(text);
+  if (!n || n.split(' ').length > 6) return null;
+  for (const c of BOT_CMDS) if (c.re.test(n)) return c.id;
+  return null;
+}
+
+// ---- audio helpers ----
+let botAudioCtx = null;
+function botChime(kind) {
+  if (!bot.prefs.chime) return;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    botAudioCtx = botAudioCtx || new AC();
+    const ctx = botAudioCtx;
+    if (ctx.state === 'suspended' && ctx.resume) ctx.resume();
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.value = kind === 'listen' ? 880 : (kind === 'start' ? 660 : 520);
+    g.gain.setValueAtTime(0.0001, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.14, ctx.currentTime + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.17);
+    o.connect(g); g.connect(ctx.destination);
+    o.start(); o.stop(ctx.currentTime + 0.2);
+  } catch (e) { /* chime is a nicety */ }
+}
+
+// Speaks text and resolves when finished (or cancelled, or a safety timeout in case the browser never reports the end).
+function botSpeak(text, opts) {
+  opts = opts || {};
+  const lang = opts.lang || botLangCode();
+  const rate = opts.rate || (bot.prefs.slow ? 0.72 : 0.92);
+  return new Promise(resolve => {
+    let done = false, wd = null;
+    const cancel = () => { try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* ignore */ } finish(); };
+    function finish() {
+      if (done) return;
+      done = true; clearTimeout(wd);
+      if (bot.cancelSpeech === cancel) bot.cancelSpeech = null;
+      resolve();
+    }
+    wd = setTimeout(finish, 4000 + String(text).length * 110);
+    bot.cancelSpeech = cancel;
+    if (HOSTED_TTS) {
+      let p;
+      try { p = HOSTED_TTS.speak(text, { language: lang, rate }); } catch (e) { finish(); return; }
+      Promise.resolve(p).then(finish, finish);
+      return;
+    }
+    try {
+      if (!('speechSynthesis' in window)) { finish(); return; }
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = lang === 'en' ? 'en-US' : 'es-ES';
+      u.rate = rate;
+      u.onend = finish; u.onerror = finish;
+      window.speechSynthesis.speak(u);
+    } catch (e) { finish(); }
+  });
+}
+
+// ---- keep the screen awake (phones stop listening when the screen locks) ----
+async function botWakeLock(on) {
+  try {
+    if (on) {
+      if (!navigator.wakeLock || bot.wakeLock) return;
+      bot.wakeLock = await navigator.wakeLock.request('screen');
+      bot.wakeLock.addEventListener('release', () => { bot.wakeLock = null; });
+    } else if (bot.wakeLock) {
+      const w = bot.wakeLock; bot.wakeLock = null;
+      await w.release();
+    }
+  } catch (e) { bot.wakeLock = null; }
+}
+document.addEventListener('visibilitychange', () => {
+  if (!bot.running || bot.paused) return;
+  if (document.visibilityState === 'hidden' && botIsMobile()) {
+    botPause(botT('Paused because the screen turned off or you switched apps. Tap Resume to carry on.', 'En pausa porque se apagó la pantalla o cambiaste de app. Toca Continuar para seguir.'));
+  }
+});
+
+// ---- microphone plumbing ----
+function botStopMic() {
+  bot.hostedActive = false; bot.hostedFinal = '';
+  if (IS_HOSTED) { try { if (HOSTED_DICTATION) HOSTED_DICTATION.stop(); } catch (e) { /* already stopped */ } }
+  const r = bot.recog; bot.recog = null;
+  if (r) { try { r.stop(); } catch (e) { /* already stopped */ } }
+}
+
+function botHeard(text) {
+  bot.heard = text;
+  const el = document.getElementById('bot-live');
+  if (el) el.textContent = text ? '“' + text + '”' : '';
+  clearTimeout(bot.silenceTimer);
+  if (text && text.trim()) {
+    const tok = bot.token;
+    bot.silenceTimer = setTimeout(() => botEndTurn(tok), bot.prefs.patience);
+    botUpdateSkipLabel();
+  }
+}
+function botSkipLabel() {
+  if (bot.phase === 'speaking') return botT('⏭️ Skip, my turn', '⏭️ Saltar, mi turno');
+  if (bot.phase === 'listening' && bot.heard.trim()) return botT('📤 Send now', '📤 Enviar ya');
+  return botT('⏭️ Skip', '⏭️ Saltar');
+}
+function botUpdateSkipLabel() { const b = document.getElementById('bot-skip'); if (b) b.textContent = botSkipLabel(); }
+
+function botOpenMic(tok) {
+  if (IS_HOSTED) { botHostedStart(tok); return; }
+  const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Ctor) { botFail(botT('Voice input is not supported in this browser — try Chrome, Edge or Safari.', 'Este navegador no admite entrada de voz — prueba Chrome, Edge o Safari.')); return; }
+  const rec = new Ctor();
+  const startedAt = Date.now();
+  let sessionText = '';
+  rec.lang = speechLang();
+  rec.interimResults = true;
+  rec.maxAlternatives = 1;
+  // Android Chrome repeats words in continuous mode, so there each short session is joined to the next one instead.
+  rec.continuous = !/Android/i.test(navigator.userAgent || '');
+  rec.onresult = (ev) => {
+    if (tok !== bot.token) return;
+    let t = '';
+    for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript;
+    sessionText = t.trim();
+    bot.fastEnds = 0;
+    botHeard(joinSpoken(bot.accum, sessionText));
+  };
+  rec.onerror = (ev) => {
+    if (tok !== bot.token) return;
+    const code = ev && ev.error;
+    if (code === 'not-allowed' || code === 'service-not-allowed') botFail(botT('Microphone access was blocked — allow it in your browser/site permissions, then start again.', 'Se bloqueó el micrófono — permítelo en los permisos del navegador y vuelve a empezar.'));
+    else if (code === 'audio-capture') botFail(botT('No microphone was found.', 'No se encontró ningún micrófono.'));
+    else if (code === 'network') botPause(botT('Speech recognition lost its connection. Check your signal, then tap Resume.', 'Se perdió la conexión del reconocimiento de voz. Revisa tu señal y toca Continuar.'));
+    // 'no-speech' and 'aborted' are harmless: onend restarts the mic.
+  };
+  rec.onend = () => {
+    if (tok !== bot.token) return;
+    bot.accum = joinSpoken(bot.accum, sessionText); sessionText = '';
+    bot.recog = null;
+    if (!bot.running || bot.paused || bot.phase !== 'listening') return;
+    if (Date.now() - startedAt < 700 && !bot.accum) bot.fastEnds++;
+    if (bot.fastEnds >= 6) { botPause(botT('The microphone keeps stopping. Tap Resume to try again.', 'El micrófono se sigue parando. Toca Continuar para intentarlo otra vez.')); return; }
+    setTimeout(() => { if (tok === bot.token && bot.running && !bot.paused && bot.phase === 'listening') botOpenMic(tok); }, 150);
+  };
+  bot.recog = rec;
+  try { rec.start(); } catch (e) { botFail(botT('Could not start the microphone.', 'No se pudo iniciar el micrófono.')); }
+}
+
+function botHostedStart(tok) {
+  if (!HOSTED_DICTATION) { botFail(botT('Voice input is not available here.', 'La entrada de voz no está disponible aquí.')); return; }
+  bot.hostedActive = true; bot.hostedFinal = '';
+  let p;
+  try { p = HOSTED_DICTATION.start(); } catch (e) { p = Promise.reject(e); }
+  Promise.resolve(p).catch(err => {
+    if (tok !== bot.token) return;
+    bot.hostedActive = false;
+    const code = err && err.code;
+    botFail(code === 'not_granted' ? botT('Voice input was declined.', 'Se rechazó la entrada de voz.') : botT('Voice input had a problem.', 'La entrada de voz tuvo un problema.'));
+  });
+}
+
+// ---- the conversation loop ----
+function botListen() {
+  if (!bot.running || bot.paused) return;
+  clearTimeout(bot.silenceTimer);
+  bot.accum = ''; bot.heard = ''; bot.fastEnds = 0;
+  bot.phase = 'listening';
+  const tok = ++bot.token;
+  renderBotChat();
+  botChime('listen');
+  setTimeout(() => { if (tok === bot.token && bot.running && !bot.paused && bot.phase === 'listening') botOpenMic(tok); }, 280);
+  botArmIdle(tok);
+}
+
+function botArmIdle(tok) {
+  clearTimeout(bot.idleTimer);
+  bot.idleTimer = setTimeout(async () => {
+    if (tok !== bot.token || !bot.running || bot.paused || bot.phase !== 'listening') return;
+    if (bot.heard.trim()) { botArmIdle(tok); return; }
+    bot.nudges++;
+    if (bot.nudges >= 3) {
+      botPause(botT('It went quiet, so I paused the call. Tap Resume when you are ready.', 'Se quedó en silencio, así que pausé la llamada. Toca Continuar cuando quieras.'));
+      return;
+    }
+    const my = ++bot.flow;
+    bot.token++; botStopMic();
+    bot.phase = 'speaking'; renderBotChat();
+    await botSpeak(learningEnglish() ? 'Are you still there? Take your time.' : '¿Sigues ahí? Tómate tu tiempo.');
+    if (my !== bot.flow || !bot.running || bot.paused) return;
+    botListen();
+  }, bot.prefs.idleMs || 25000);
+}
+
+async function botEndTurn(tok) {
+  if (tok !== bot.token || !bot.running || bot.paused || bot.phase !== 'listening') return;
+  const text = (bot.heard || '').trim();
+  if (!text) return;
+  bot.token++;
+  clearTimeout(bot.silenceTimer); clearTimeout(bot.idleTimer);
+  botStopMic();
+  bot.heard = ''; bot.accum = ''; bot.nudges = 0;
+  const cmd = botDetectCommand(text);
+  if (cmd) { await botRunCommand(cmd); return; }
+  bot.turns.push({ role: 'me', text });
+  recordActivity();
+  botChime('heard');
+  await botRespond();
+}
+
+function botPrompt() {
+  const L = aiLang();
+  const topic = BOT_TOPICS.find(t => t.id === bot.prefs.topic) || BOT_TOPICS[0];
+  const beginner = bot.prefs.level !== 'intermediate';
+  const levelRule = beginner
+    ? 'Use 1–2 very short, simple sentences (about 12 words each), everyday vocabulary and mostly the present tense.'
+    : 'Use 2–3 natural sentences with everyday vocabulary and a healthy mix of tenses.';
+  const hist = bot.turns.slice(-14).map(t => (t.role === 'bot' ? 'Partner: ' : 'Learner: ') + t.text).join('\n');
+  return `You are ${botName()}, a friendly, patient native ${L.target} speaker having a spoken, phone-call style conversation with a ${beginner ? 'beginner (A1-A2)' : 'intermediate (B1)'} ${L.target} learner whose native language is ${L.native}. The learner is out walking and talking hands-free, so everything you write will be read aloud by a text-to-speech voice.
+
+Starting topic (only a starting point — follow wherever the learner goes and never steer back): ${topic.hint}.
+
+Rules for "reply": ${levelRule} Plain spoken ${L.target} only — no emojis, no lists, no markdown, no stage directions, no parentheses. Always finish with a short, easy question or comment that invites them to keep talking. If the learner made a mistake, never lecture: just use the correct phrasing naturally in your reply. The learner's words come from speech recognition, so ignore missing punctuation, accents, capital letters and odd spellings of words that sound right. If their message is garbled or makes no sense, kindly ask them to say it again.
+
+Conversation so far:
+${hist}
+
+Respond with ONLY strict JSON, no markdown, no code fences: {"reply": "your spoken reply in ${L.target}", "replyTranslation": "${L.native} translation of the reply", "tip": "empty string, unless the learner's LAST message had a real ${L.target} mistake worth fixing — then at most 20 words in ${L.native} showing the corrected phrase, like: Better: ..."}`;
+}
+
+async function botRespond() {
+  const callId = bot.callId;
+  bot.phase = 'thinking'; renderBotChat();
+  let parsed = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    parsed = await aiJson(botPrompt(), 0.7, 15000);
+    if (callId !== bot.callId || !bot.running) return;
+    if (parsed && !parsed.error && typeof parsed.reply === 'string' && parsed.reply.trim()) break;
+    if (!parsed || parsed.error === 401 || parsed.error === 403 || attempt === 1) break;
+    await new Promise(r => setTimeout(r, parsed.error === 429 ? 4000 : 1200));
+    if (callId !== bot.callId || !bot.running) return;
+  }
+  const ok = parsed && !parsed.error && typeof parsed.reply === 'string' && parsed.reply.trim();
+  if (!ok) {
+    bot.errors++;
+    if (parsed && (parsed.error === 401 || parsed.error === 403)) { botFail(botT('The AI key was rejected — check it in ⚙️ AI feedback.', 'Se rechazó la clave de la IA — revísala en ⚙️ Comentarios de IA.')); return; }
+    if (bot.errors >= 3) { botPause(botT('The AI could not be reached a few times in a row. Check your connection, then tap Resume.', 'No se pudo contactar con la IA varias veces seguidas. Revisa tu conexión y toca Continuar.')); return; }
+    const sorry = learningEnglish() ? "Sorry, I didn't catch that. Could you say it again?" : 'Perdona, no te he entendido. ¿Puedes repetirlo?';
+    bot.turns.push({ role: 'bot', text: sorry, tr: learningEnglish() ? 'Perdona, no te he entendido. ¿Puedes repetirlo?' : "Sorry, I didn't catch that. Could you say it again?" });
+    bot.revealTr = false;
+    await botSayThenListen(sorry);
+    return;
+  }
+  bot.errors = 0;
+  const reply = String(parsed.reply).trim();
+  const tr = String(parsed.replyTranslation || parsed.replyEn || '').trim();
+  const tip = String(parsed.tip || '').trim();
+  const lastMine = [...bot.turns].reverse().find(t => t.role === 'me');
+  if (tip && lastMine) { lastMine.tip = tip; bot.tips.push({ said: lastMine.text, tip }); }
+  bot.turns.push({ role: 'bot', text: reply, tr });
+  bot.revealTr = false;
+  await botSayThenListen(reply, tip);
+}
+
+async function botSayThenListen(text, tip) {
+  const my = ++bot.flow;
+  if (!text) { botListen(); return; }
+  if (bot.paused) { bot.pendingSpeak = text; bot.phase = 'paused'; renderBotChat(); return; }
+  bot.phase = 'speaking'; renderBotChat();
+  await botSpeak(text);
+  if (my !== bot.flow || !bot.running || bot.paused) return;
+  if (tip && bot.prefs.tipsAloud) {
+    await botSpeak(tip, { lang: botNativeCode(), rate: 0.95 });
+    if (my !== bot.flow || !bot.running || bot.paused) return;
+  }
+  botListen();
+}
+
+async function botRunCommand(id) {
+  const my = ++bot.flow;
+  const last = botLastBot();
+  if (id === 'end') { botEnd(); return; }
+  if (id === 'translate') {
+    if (!last || !last.tr) { botListen(); return; }
+    bot.revealTr = true; bot.phase = 'speaking'; renderBotChat();
+    await botSpeak(last.tr, { lang: botNativeCode(), rate: 0.95 });
+    if (my !== bot.flow || !bot.running || bot.paused) return;
+    botListen();
+    return;
+  }
+  let lead = '';
+  if (id === 'slow') {
+    bot.prefs.slow = true; botSavePrefs();
+    lead = learningEnglish() ? "Sure, I'll speak more slowly. " : 'Claro, hablaré más despacio. ';
+  } else if (id === 'fast') {
+    bot.prefs.slow = false; botSavePrefs();
+    lead = learningEnglish() ? 'Okay, back to normal speed. ' : 'Vale, vuelvo a hablar normal. ';
+  }
+  await botSayThenListen(lead + (last ? last.text : ''));
+}
+
+function botManualCommand(id) {
+  if (!bot.running || bot.paused || bot.phase === 'thinking') return;
+  bot.flow++; bot.token++;
+  clearTimeout(bot.silenceTimer); clearTimeout(bot.idleTimer);
+  botStopMic();
+  if (bot.cancelSpeech) bot.cancelSpeech();
+  botRunCommand(id);
+}
+
+function botSkip() {
+  if (!bot.running || bot.paused) return;
+  if (bot.phase === 'speaking') { if (bot.cancelSpeech) bot.cancelSpeech(); }
+  else if (bot.phase === 'listening') {
+    if (bot.heard.trim()) botEndTurn(bot.token);
+    else showToast(botT('Say something first, then I will answer.', 'Di algo primero y luego te respondo.'), null);
+  }
+}
+
+function botPause(reason) {
+  if (!bot.running) return;
+  const was = bot.phase;
+  bot.paused = true; bot.pauseReason = reason || '';
+  bot.token++;
+  clearTimeout(bot.silenceTimer); clearTimeout(bot.idleTimer);
+  botStopMic();
+  if (was === 'speaking') { const lb = botLastBot(); if (lb) bot.pendingSpeak = lb.text; }
+  if (bot.cancelSpeech) bot.cancelSpeech();
+  bot.phase = 'paused';
+  botWakeLock(false);
+  renderBotChat();
+}
+
+function botResume() {
+  if (!bot.running || !bot.paused) return;
+  bot.paused = false; bot.pauseReason = ''; bot.nudges = 0; bot.errors = 0;
+  botWakeLock(true);
+  const t = bot.pendingSpeak; bot.pendingSpeak = null;
+  if (t) botSayThenListen(t); else botListen();
+}
+
+function botEnd() {
+  if (!bot.running) return;
+  const exchanges = bot.turns.filter(t => t.role === 'me').length;
+  bot.running = false; bot.paused = false; bot.callId++; bot.token++; bot.flow++;
+  clearTimeout(bot.silenceTimer); clearTimeout(bot.idleTimer);
+  botStopMic();
+  if (bot.cancelSpeech) bot.cancelSpeech();
+  try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+  botWakeLock(false);
+  bot.phase = 'idle'; bot.pauseReason = ''; bot.pendingSpeak = null;
+  bot.summary = exchanges > 0 ? { exchanges, tips: bot.tips.slice(), minutes: Math.max(1, Math.round((Date.now() - bot.startedAt) / 60000)) } : null;
+  if (currentView === 'botchat') renderBotChat();
+}
+
+function botFail(msg) {
+  showToast(msg, 'error');
+  if (bot.running) botEnd();
+}
+
+function botStart() {
+  if (bot.running) return;
+  if (!aiEnabled()) { showToast(botT('Add your free AI key first (⚙️ AI feedback) — the bot needs it to reply.', 'Primero añade tu clave de IA gratuita (⚙️ Comentarios de IA) — el bot la necesita para responder.'), 'error'); return; }
+  if (!speechRecognitionSupported()) { showToast(botT('Voice input is not supported in this browser — try Chrome, Edge or Safari.', 'Este navegador no admite entrada de voz — prueba Chrome, Edge o Safari.'), 'error'); return; }
+  stopVoiceInput();
+  const set = BOT_OPENERS[botLangCode()];
+  const op = set[bot.prefs.topic] || set.free;
+  bot.running = true; bot.paused = false; bot.callId++; bot.token++; bot.flow++;
+  bot.turns = [{ role: 'bot', text: op[0], tr: op[1] }];
+  bot.tips = []; bot.heard = ''; bot.accum = ''; bot.nudges = 0; bot.errors = 0;
+  bot.summary = null; bot.revealTr = false; bot.peek = false; bot.pendingSpeak = null; bot.startedAt = Date.now();
+  recordActivity();
+  botWakeLock(true);
+  botChime('start');
+  botSayThenListen(op[0]); // runs synchronously up to the first speak(), still inside the tap that started the call
+}
+
+// ---- screen ----
+function botChip(action, val, label, active) {
+  return `<button type="button" data-bot="${action}" data-val="${esc(String(val))}" class="rounded-full border px-4 py-2 text-sm font-bold transition-colors ${active ? 'bg-teal-brand text-white border-teal-brand' : 'bg-card border-border text-ink-muted hover:bg-cream'}">${label}</button>`;
+}
+function botToggle(key, label) {
+  const on = !!bot.prefs[key];
+  return `<button type="button" data-bot="toggle" data-val="${key}" class="w-full flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-left hover:bg-cream transition-colors"><span class="text-sm text-ink">${label}</span><span class="shrink-0 rounded-full px-3 py-1 text-xs font-bold ${on ? 'bg-success-bg text-success-text border border-success-border' : 'bg-cream text-ink-muted border border-border'}">${on ? botT('On', 'Sí') : botT('Off', 'No')}</span></button>`;
+}
+
+function botSetupHTML() {
+  const ai = aiEnabled(), sr = speechRecognitionSupported();
+  const p = bot.prefs;
+  const topics = BOT_TOPICS.map(t => botChip('topic', t.id, `${t.icon} ${learningEnglish() ? t.es : t.en}`, p.topic === t.id)).join('');
+  const levels = botChip('level', 'beginner', botT('🌱 Beginner', '🌱 Principiante'), p.level !== 'intermediate') + botChip('level', 'intermediate', botT('🌿 Intermediate', '🌿 Intermedio'), p.level === 'intermediate');
+  const pats = botChip('patience', 1200, botT('Quick', 'Rápido'), p.patience === 1200) + botChip('patience', 2000, 'Normal', p.patience === 2000) + botChip('patience', 3500, botT('Relaxed', 'Tranquilo'), p.patience === 3500);
+  let warn = '';
+  if (!sr) warn = `<div class="rounded-xl bg-error-bg text-error-text border border-error-text/30 p-3 text-sm">${botT('This browser cannot listen to your voice. Use Chrome, Edge or Safari.', 'Este navegador no puede escuchar tu voz. Usa Chrome, Edge o Safari.')}</div>`;
+  else if (!ai) warn = `<div class="rounded-xl bg-amber-brand/10 border border-amber-brand/30 p-3 text-sm text-ink">${botT('The bot needs the free AI key to chat with you.', 'El bot necesita la clave de IA gratuita para charlar contigo.')} ${showAiSettingsLink() ? `<button type="button" class="font-bold text-teal-brand underline" data-open-ai-settings>${botT('Add it here', 'Añádela aquí')}</button>` : ''}</div>`;
+  let summary = '';
+  if (bot.summary) {
+    const s = bot.summary;
+    summary = `<div class="rounded-2xl bg-success-bg border border-success-border p-5" data-no-i18n>
+      <div class="font-heading font-bold text-lg text-success-text">${botT('📵 Call ended', '📵 Llamada terminada')} — ${s.exchanges} ${botT('things you said', 'frases tuyas')}, ~${s.minutes} min</div>
+      ${s.tips.length ? `<div class="mt-3 text-sm font-bold text-ink">${botT('Things to review:', 'Para repasar:')}</div><ul class="mt-1 space-y-2">${s.tips.map(t => `<li class="text-sm"><span class="text-ink-muted">“${esc(t.said)}”</span><br><span class="font-bold text-ink">${esc(t.tip)}</span></li>`).join('')}</ul>` : `<div class="mt-2 text-sm text-ink-muted">${botT('No mistakes worth flagging — nicely done! 🎉', 'Ningún error importante — ¡bien hecho! 🎉')}</div>`}
+    </div>`;
+  }
+  return `
+    ${summary}
+    ${warn}
+    <div class="rounded-2xl bg-card border border-border shadow-md p-5 space-y-5">
+      <div>
+        <div class="text-xs font-bold uppercase text-ink-muted mb-2">${botT('Topic to start with', 'Tema para empezar')}</div>
+        <div class="flex flex-wrap gap-2">${topics}</div>
+      </div>
+      <div>
+        <div class="text-xs font-bold uppercase text-ink-muted mb-2">${botT('Level', 'Nivel')}</div>
+        <div class="flex flex-wrap gap-2">${levels}</div>
+      </div>
+      <div>
+        <div class="text-xs font-bold uppercase text-ink-muted mb-1">${botT('How long should I wait after you stop talking?', '¿Cuánto espero cuando dejas de hablar?')}</div>
+        <div class="flex flex-wrap gap-2">${pats}</div>
+      </div>
+      <div class="grid gap-2">
+        ${botToggle('slow', botT('🐢 Speak slowly', '🐢 Hablar despacio'))}
+        ${botToggle('chime', botT('🔔 Soft beep when it is your turn to talk', '🔔 Pitido suave cuando te toca hablar'))}
+        ${botToggle('showText', botT('👀 Show the text on screen (turn off for eyes-free)', '👀 Mostrar el texto en pantalla (desactívalo para ir sin mirar)'))}
+        ${botToggle('tipsAloud', botT('🗣️ Read corrections out loud', '🗣️ Leer las correcciones en voz alta'))}
+      </div>
+      <button type="button" data-bot="start" class="w-full rounded-2xl bg-teal-brand text-white font-bold text-lg py-4 hover:bg-teal-brand-dark active:scale-95 transition-colors ${(!ai || !sr) ? 'opacity-50' : ''}">${botT('📞 Start the call', '📞 Empezar la llamada')}</button>
+    </div>
+    <div class="rounded-2xl bg-cream border border-border p-5 text-sm text-ink-muted space-y-2">
+      <div class="font-bold text-ink">${botT('🚶 Tips for talking on the move', '🚶 Consejos para hablar caminando')}</div>
+      <ul class="list-disc pl-5 space-y-1">
+        <li>${botT('Use earbuds or headphones, so the bot does not hear itself.', 'Usa auriculares, así el bot no se oye a sí mismo.')}</li>
+        <li>${botT('Keep this page open and the screen on — phones stop listening when the screen locks. (I ask the phone to keep it awake.)', 'Deja esta página abierta y la pantalla encendida — los móviles dejan de escuchar al bloquearse. (Le pido al móvil que no se apague.)')}</li>
+        <li>${botT('Say “repeat”, “slower”, “translate” or “stop” at any time.', 'Di «repite», «más despacio», «traduce» o «para» cuando quieras.')}</li>
+        <li>${botT('Wait for the soft beep, then talk. A short pause sends your turn.', 'Espera al pitido suave y habla. Una pausa corta envía tu turno.')}</li>
+      </ul>
+    </div>`;
+}
+
+function botCallHTML() {
+  const ph = bot.phase;
+  const orb = {
+    listening: { icon: '🎙️', cls: 'bg-rose-brand/15 text-rose-brand bot-ring', txt: botT('Listening… talk whenever you are ready', 'Escuchando… habla cuando quieras') },
+    thinking:  { icon: '💭', cls: 'bg-amber-brand/15 text-amber-brand-dark animate-pulse', txt: botT('Thinking…', 'Pensando…') },
+    speaking:  { icon: '🔊', cls: 'bg-teal-brand/15 text-teal-brand', txt: botT('Speaking…', 'Hablando…') },
+    paused:    { icon: '⏸️', cls: 'bg-cream text-ink-muted', txt: botT('Paused', 'En pausa') },
+  }[ph] || { icon: '📞', cls: 'bg-cream', txt: '' };
+  const last = botLastBot();
+  const textOk = bot.prefs.showText || bot.peek;
+  const lastBlock = last ? `
+    <div class="mt-4 rounded-2xl bg-cream border border-border p-4 text-left" data-no-i18n>
+      <div class="text-xs font-bold uppercase text-ink-muted mb-1">${esc(botName())}</div>
+      ${textOk ? `<p class="text-lg leading-snug text-ink">${esc(last.text)}</p>
+        ${last.tr ? (bot.revealTr ? `<p class="text-sm italic text-ink-muted mt-2">${esc(last.tr)}</p>` : `<button type="button" data-bot="tr" class="mt-2 text-xs font-bold text-teal-brand underline">${botT('Show translation', 'Mostrar traducción')}</button>`) : ''}`
+        : `<button type="button" data-bot="peek" class="text-sm font-bold text-teal-brand underline">${botT('Eyes-free mode — tap to peek at the text', 'Modo sin mirar — toca para ver el texto')}</button>`}
+    </div>` : '';
+  const turnsHtml = textOk ? bot.turns.slice(-10).map(t => t.role === 'bot'
+    ? `<div class="flex"><div class="max-w-[85%] rounded-2xl rounded-tl-sm bg-cream border border-border px-3 py-2 text-sm">${esc(t.text)}</div></div>`
+    : `<div class="flex flex-col items-end"><div class="max-w-[85%] rounded-2xl rounded-tr-sm bg-teal-brand text-white px-3 py-2 text-sm">${esc(t.text)}</div>${t.tip ? `<div class="max-w-[85%] mt-1 rounded-xl bg-amber-brand/10 border border-amber-brand/30 px-3 py-1.5 text-xs text-ink">💡 ${esc(t.tip)}</div>` : ''}</div>`).join('') : '';
+  const btn = 'rounded-2xl border border-border bg-card font-bold py-3.5 hover:bg-cream active:scale-95 transition-colors text-sm';
+  return `
+    <div class="rounded-3xl bg-card border border-border shadow-md p-5 text-center">
+      <div class="mx-auto w-28 h-28 rounded-full flex items-center justify-center text-5xl ${orb.cls}">${orb.icon}</div>
+      <div class="mt-3 font-heading font-bold text-xl" id="bot-status">${orb.txt}</div>
+      ${ph === 'paused' && bot.pauseReason ? `<div class="mt-1 text-sm text-ink-muted">${esc(bot.pauseReason)}</div>` : ''}
+      <div class="mt-1 text-sm text-ink-muted min-h-[1.5rem]" id="bot-live" data-no-i18n></div>
+      ${lastBlock}
+      <div class="grid grid-cols-2 gap-3 mt-4">
+        <button type="button" data-bot="repeat" class="${btn}">${botT('🔁 Repeat', '🔁 Repetir')}</button>
+        <button type="button" data-bot="slow" class="${btn}">${bot.prefs.slow ? botT('🐇 Normal speed', '🐇 Velocidad normal') : botT('🐢 Slower', '🐢 Más despacio')}</button>
+        <button type="button" id="bot-skip" data-bot="skip" class="${btn}">${botSkipLabel()}</button>
+        <button type="button" data-bot="pause" class="${btn}">${bot.paused ? botT('▶️ Resume', '▶️ Continuar') : botT('⏸️ Pause', '⏸️ Pausa')}</button>
+      </div>
+      <button type="button" data-bot="end" class="w-full mt-3 rounded-2xl bg-rose-brand text-white font-bold text-lg py-4 active:scale-95 transition-colors">${botT('📵 End call', '📵 Terminar llamada')}</button>
+      <div class="mt-3 text-xs text-ink-muted">${botT('You can also say: “repeat”, “slower”, “translate”, “stop”.', 'También puedes decir: «repite», «más despacio», «traduce», «para».')}</div>
+    </div>
+    ${turnsHtml ? `<div class="rounded-2xl bg-card border border-border p-4 space-y-2" data-no-i18n>${turnsHtml}</div>` : ''}`;
+}
+
+function renderBotChat() {
+  const el = document.getElementById('view-botchat');
+  if (!el) return;
+  el.innerHTML = `
+    <div class="flex items-start justify-between gap-3">
+      <div>
+        <h1 class="text-3xl md:text-4xl font-bold font-heading text-ink">${botT('Bot Conversations', 'Conversaciones con el bot')}</h1>
+        <p class="text-ink-muted mt-1">${botT('Talk hands-free, like a phone call. Perfect for a walk with earbuds in. 🎧', 'Habla sin tocar nada, como en una llamada. Perfecto para pasear con auriculares. 🎧')}</p>
+      </div>
+      ${showAiSettingsLink() ? `<button type="button" class="shrink-0 text-xs font-bold text-ink-muted hover:text-teal-brand hover:underline whitespace-nowrap mt-1" data-open-ai-settings>${aiEnabled() ? botT('✨ AI on', '✨ IA activada') : botT('⚙️ AI feedback', '⚙️ Comentarios de IA')}</button>` : ''}
+    </div>
+    ${bot.running ? botCallHTML() : botSetupHTML()}`;
+  if (bot.running && bot.phase === 'listening' && bot.heard) { const l = document.getElementById('bot-live'); if (l) l.textContent = '“' + bot.heard + '”'; }
+}
+
+function botHandleClick(btn) {
+  const a = btn.getAttribute('data-bot'), v = btn.getAttribute('data-val');
+  switch (a) {
+    case 'start': botStart(); break;
+    case 'end': botEnd(); break;
+    case 'pause': if (bot.paused) botResume(); else botPause(''); break;
+    case 'skip': botSkip(); break;
+    case 'repeat': botManualCommand('repeat'); break;
+    case 'slow': botManualCommand(bot.prefs.slow ? 'fast' : 'slow'); break;
+    case 'peek': bot.peek = !bot.peek; renderBotChat(); break;
+    case 'tr': bot.revealTr = true; renderBotChat(); break;
+    case 'topic': bot.prefs.topic = v; botSavePrefs(); renderBotChat(); break;
+    case 'level': bot.prefs.level = v; botSavePrefs(); renderBotChat(); break;
+    case 'patience': bot.prefs.patience = Number(v) || 2000; botSavePrefs(); renderBotChat(); break;
+    case 'toggle': bot.prefs[v] = !bot.prefs[v]; botSavePrefs(); renderBotChat(); break;
+    default: break;
+  }
+}
+
+/* ---------------------------------------------------------------------
    15. EVENT DELEGATION
    --------------------------------------------------------------------- */
 function speak(text) {
@@ -2966,6 +3590,10 @@ document.addEventListener('click', function (e) {
     if (goUnit) { recordActivity(); showView('unit', { unitId: goUnit.getAttribute('data-go-unit') }); refreshSidebarUnitList(); return; }
     return;
   }
+
+  // ---- Bot conversations ----
+  const botEl = e.target.closest('[data-bot]');
+  if (botEl) { botHandleClick(botEl); return; }
 
   // ---- AI settings: open modal ----
   if (e.target.closest('[data-open-ai-settings]')) {
